@@ -1,68 +1,131 @@
-import type { Boot, IncomingMessage, OutgoingMessage } from './types'
+import type { ErrorCode, PricePreview, PricePreviewRequest, PresetKind, Product } from './orion'
+import type { Me, Printer, ProjectFile, PublishResult, Request, Submission, SubmissionResult, Upload } from './orion'
 
 interface OrcaBridge {
   postMessage(data: unknown): void
-  submit(data: unknown): void
   close(): void
-  onMessage(cb: (data: unknown) => void): void
-}
-
-export interface ConfigContext {
-  scope: 'global' | 'preset'
-  readOnly: boolean
-  hasPresetOverride: boolean
-}
-
-// The bridge OrcaSlicer gives a capability's settings page instead of the window bridge.
-interface OrcaConfigBridge {
-  getConfig(): unknown
-  saveConfig(config: unknown): void
-  restoreDefaults(): void
-  getContext(): ConfigContext
-  onConfig(cb: (config: unknown) => void): void
+  onMessage(handler: (data: unknown) => void): void
 }
 
 declare global {
   interface Window {
-    orca?: OrcaBridge & Partial<OrcaConfigBridge>
+    orca?: OrcaBridge
   }
 }
 
-const BOOT_ELEMENT_ID = 'bambuddy-boot'
+export interface Identity {
+  email: string
+  name: string
+}
+
+export type Boot =
+  | { view: 'send'; submissionId: string; projectName: string; identity?: Identity }
+  | { view: 'account'; identity?: Identity }
+
+export interface LocalPlate {
+  plate_index: number
+  name: string
+  picture?: string
+}
+
+export interface SelectedPreset {
+  kind: PresetKind
+  name: string
+  saved: boolean
+}
+
+export interface Selection {
+  printer_model?: string
+  presets: SelectedPreset[]
+}
+
+type LocalErrorCode = 'unavailable' | 'blocked' | 'canceled' | 'failed'
+
+export interface Problem {
+  type: ErrorCode | LocalErrorCode
+  title: string
+  detail?: string
+}
+
+/** The calls that the plugin answers, with their arguments and results. */
+export interface Calls {
+  signIn: (args: object) => Identity
+  openBrowser: (args: object) => void
+  syncBundle: (args: object) => { products: Product[]; reload_error?: string }
+  selection: (args: object) => Selection
+  publish: (args: { kind: PresetKind; name: string; product_id?: string; confirm_brim?: boolean }) => PublishResult
+  signOut: (args: object) => void
+  plates: (args: object) => LocalPlate[]
+  me: (args: object) => Me
+  printers: (args: object) => { printers: Printer[] }
+  requests: (args: { query: string }) => { requests: Request[] }
+  upload: (args: object) => Upload
+  previewPrice: (args: { request: PricePreviewRequest }) => PricePreview
+  exportProject: (args: object) => void
+  uploadProject: (args: { request_id: string; printer_model: string }) => ProjectFile
+  submit: (args: { submission: Submission }) => SubmissionResult
+}
+
+export type Call = <Name extends keyof Calls>(
+  name: Name,
+  args: Parameters<Calls[Name]>[0],
+) => Promise<ReturnType<Calls[Name]>>
+
+export interface Events {
+  'upload-progress': { percent: number }
+  'sign-in-code': { user_code: string; expires_in: number }
+}
+
+export type Listen = <Name extends keyof Events>(name: Name, handler: (event: Events[Name]) => void) => void
+
+export class PluginError extends Error {
+  constructor(readonly problem: Problem) {
+    super(problem.detail ?? problem.title)
+  }
+}
+
+const BOOT_ELEMENT_ID = 'orion-boot'
 const ORCA_DEFAULTS_STYLE_ID = 'orca-plugin-defaults'
 
+type Message =
+  | { type: 'reply'; id: string; result?: unknown; error?: Problem }
+  | { [Name in keyof Events]: { type: Name } & Events[Name] }[keyof Events]
+
+export class Bridge {
+  private readonly waiting = new Map<string, { resolve: (result: never) => void; reject: (error: Error) => void }>()
+  private readonly listeners = new Map<string, (event: never) => void>()
+
+  constructor(private readonly orca: OrcaBridge) {
+    orca.onMessage((data) => this.receive(data as Message))
+  }
+
+  call: Call = (name, args) =>
+    new Promise((resolve, reject) => {
+      const id = String(Math.random())
+      this.waiting.set(id, { resolve, reject })
+      this.orca.postMessage({ id, call: name, args })
+    })
+
+  listen: Listen = (name, handler) => {
+    this.listeners.set(name, handler as (event: never) => void)
+  }
+
+  close = () => this.orca.close()
+
+  private receive(message: Message) {
+    if (message.type !== 'reply') {
+      this.listeners.get(message.type)?.(message as never)
+      return
+    }
+    const reply = this.waiting.get(message.id)
+    this.waiting.delete(message.id)
+    if (message.error) reply?.reject(new PluginError(message.error))
+    else reply?.resolve(message.result as never)
+  }
+}
+
 export function readBoot(): Boot {
-  const el = document.getElementById(BOOT_ELEMENT_ID)
-  if (!el?.textContent) throw new Error('missing boot data')
-  return JSON.parse(el.textContent) as Boot
-}
-
-export function send(message: OutgoingMessage): void {
-  window.orca?.postMessage(message)
-}
-
-export function onMessage(handler: (message: IncomingMessage) => void): void {
-  window.orca?.onMessage((data) => handler(data as IncomingMessage))
-}
-
-export function closeWindow(): void {
-  window.orca?.close()
-}
-
-export function onConfig(handler: (config: unknown) => void): void {
-  window.orca?.onConfig?.(handler)
-}
-
-export function saveConfig(config: unknown): void {
-  window.orca?.saveConfig?.(config)
-}
-
-export function restoreDefaultConfig(): void {
-  window.orca?.restoreDefaults?.()
-}
-
-export function configContext(): ConfigContext | null {
-  return window.orca?.getContext?.() ?? null
+  return JSON.parse(document.getElementById(BOOT_ELEMENT_ID)!.textContent) as Boot
 }
 
 // Orca injects unlayered element styles that beat Tailwind's layered utilities.

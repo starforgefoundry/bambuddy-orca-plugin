@@ -13,9 +13,9 @@
         {
           "type": "toml",
           "path": "plugin/uv.lock",
-          "jsonpath": "$.package[?(@.name.value=='bambuddy')].version"
+          "jsonpath": "$.package[?(@.name.value=='orion')].version"
         },
-        "plugin/src/bambuddy/__init__.py"
+        "plugin/src/orion/__init__.py"
       ]
     }
   }

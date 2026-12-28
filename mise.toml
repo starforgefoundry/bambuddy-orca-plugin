@@ -26,6 +26,13 @@ run = "uv run --group dev pytest"
 [tasks.test]
 depends = ["ui:test", "plugin:test"]
 
+[tasks.contract]
+description = "Generate the types from contract/plugin-api.yaml"
+run = [
+  "uvx --from datamodel-code-generator@0.117.0 datamodel-codegen --input contract/plugin-api.yaml --input-file-type openapi --openapi-scopes schemas --output-model-type typing.TypedDict --target-python-version 3.12 --use-double-quotes --use-union-operator --enum-field-as-literal all --disable-timestamp --use-standard-collections --formatters black isort --output plugin/src/orion/contract.py",
+  "pnpm dlx openapi-typescript@7.13.0 contract/plugin-api.yaml -o ui/src/lib/contract.d.ts",
+]
+
 [tasks.build]
 description = "Build the installable plugin wheel into dist/"
 depends = ["ui:build"]

@@ -5,10 +5,7 @@ import types
 
 
 class PrinterAgentBase:
-    config = "{}"
-
-    def get_config(self):
-        return self.config
+    pass
 
 
 class ScriptPluginCapabilityBase:
@@ -20,51 +17,39 @@ class AgentInfo:
         self.id, self.name, self.version, self.description = id, name, version, description
 
 
-DialogMode = types.SimpleNamespace(Orca="orca", Takeover="takeover")
-
-
-
 class ExecutionResult:
     @staticmethod
     def success(message=""):
         return ("success", message)
 
-    @staticmethod
-    def skipped(message=""):
-        return ("skipped", message)
-
 
 class Preset:
-    def __init__(self, name, values=None, is_system=False, file=""):
-        self.name, self._values, self.is_system, self.file = name, values or {}, is_system, file
+    def __init__(self, name, values=None, file="", is_system=False, is_dirty=False, from_bundle=False):
+        self.name, self._values, self.file = name, values or {}, file
+        self.is_system, self.is_dirty, self._from_bundle = is_system, is_dirty, from_bundle
 
     def config_value(self, key):
         return self._values.get(key)
 
     def is_user(self):
-        return not self.is_system and bool(self.file)
+        return not self.is_system
 
-
-class Collection:
-    def __init__(self, presets):
-        self._presets = presets
-
-    def size(self):
-        return len(self._presets)
-
-    def preset(self, i):
-        return self._presets[i]
+    def is_from_bundle(self):
+        return self._from_bundle
 
 
 class Bundle:
-    def __init__(self, current, printers=()):
-        self._current = current
-        self.printers = Collection(list(printers))
-        self.filaments = Collection([])
-        self.prints = Collection([])
+    def __init__(self, printer, process, filaments):
+        self.printer, self.process, self.filaments_in_use = printer, process, filaments
 
     def current_printer_preset(self):
-        return self._current
+        return self.printer
+
+    def current_process_preset(self):
+        return self.process
+
+    def current_filament_presets(self):
+        return self.filaments_in_use
 
 
 class Ui:
@@ -73,19 +58,14 @@ class Ui:
 
     def __init__(self):
         self.windows = []
-        self.messages = []
         self.notifications = []
 
     def push_notification(self, level, text, hyper_text="", on_click=None):
-        self.notifications.append((level, text, hyper_text, on_click))
+        self.notifications.append((text, hyper_text, on_click))
 
     def create_window(self, **kwargs):
         self.windows.append(kwargs)
         return types.SimpleNamespace(post=lambda data: None, close=lambda: None, is_open=lambda: False)
-
-    def message(self, text, title="OrcaSlicer", buttons="ok", icon="info"):
-        self.messages.append(text)
-        return "ok"
 
 
 def install(bundle):
@@ -93,19 +73,17 @@ def install(bundle):
     printer_agent = types.ModuleType("orca.printer_agent")
     printer_agent.PrinterAgentBase = PrinterAgentBase
     printer_agent.AgentInfo = AgentInfo
-    printer_agent.DialogMode = DialogMode
+    printer_agent.DialogMode = types.SimpleNamespace(Takeover="takeover")
     orca.printer_agent = printer_agent
     orca.script = types.SimpleNamespace(ScriptPluginCapabilityBase=ScriptPluginCapabilityBase)
     orca.ExecutionResult = ExecutionResult
     orca.base = object
-    orca.registered = []
     orca.plugin = lambda cls: cls
+    orca.registered = []
     orca.register_capability = orca.registered.append
     orca.permission_requests = []
     orca.request_permissions = lambda **kwargs: orca.permission_requests.append(kwargs)
-    orca.reloaded = []
-    bundles = types.SimpleNamespace(reload_local=orca.reloaded.append)
-    orca.host = types.SimpleNamespace(preset_bundle=lambda: bundle, ui=Ui(), preset=types.SimpleNamespace(bundles=bundles))
+    orca.host = types.SimpleNamespace(preset_bundle=lambda: bundle, ui=Ui())
     sys.modules["orca"] = orca
     sys.modules["orca.printer_agent"] = printer_agent
     return orca

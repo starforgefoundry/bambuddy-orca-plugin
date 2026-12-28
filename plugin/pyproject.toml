@@ -1,20 +1,20 @@
 [project]
-name = "Bambuddy"
+name = "Orion"
 version = "0.5.0"
-description = "Import Bambuddy printers into OrcaSlicer and send prints through the Bambuddy queue."
+description = "Send sliced plates from OrcaSlicer to the Orion print farm."
 requires-python = ">=3.12"
-dependencies = []
+dependencies = ["keyring>=25"]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "jsonschema>=4", "pyyaml>=6"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/bambuddy"]
-artifacts = ["src/bambuddy/web/index.html"]
+packages = ["src/orion"]
+artifacts = ["src/orion/web/index.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

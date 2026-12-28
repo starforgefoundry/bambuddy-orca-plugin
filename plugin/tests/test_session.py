@@ -1,25 +1,19 @@
-import stat
-import sys
-
-import pytest
-
-from bambuddy.session import Session, SessionStore
+from conftest import TOKEN
 
 
-def test_round_trip(tmp_path):
-    store = SessionStore(tmp_path / "nested" / "session.json")
-    assert store.load() is None
-
-    session = Session("https://b.local", "bb_key", "alice")
-    store.save(session)
-    assert store.load() == session
-
-    store.clear()
-    assert store.load() is None
+def test_the_token_is_only_in_the_key_store(sessions, key_store, tmp_path):
+    assert sessions.identity() == ("staff@example.org", "Test Staff")
+    assert list(key_store.passwords.values()) == [TOKEN]
+    assert TOKEN not in (tmp_path / "orion" / "session.json").read_text()
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="Windows has no POSIX file modes")
-def test_session_file_is_private(tmp_path):
-    path = tmp_path / "session.json"
-    SessionStore(path).save(Session("https://b.local", "bb_key", "alice"))
-    assert stat.S_IMODE(path.stat().st_mode) == 0o600
+def test_clear_signs_out(sessions, key_store):
+    sessions.clear()
+    assert sessions.identity() is None
+    assert key_store.passwords == {}
+    sessions.clear()
+
+
+def test_no_token_is_signed_out(sessions, key_store):
+    key_store.passwords.clear()
+    assert sessions.identity() is None

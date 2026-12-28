@@ -1,330 +1,163 @@
 import threading
-from pathlib import Path
+import zipfile
 
 import pytest
+from windows import FakeWindow
 
-from bambuddy.client import BambuddyError
-from bambuddy.print_name import PrintName
-from bambuddy.send_flow import RESULT_CANCELED, RESULT_OK, SendFlow, SendJob
+from orion.send_flow import RESULT_CANCELED, RESULT_OK, SendFlow, SendJob
 
-BATCH_ID = 41
-WINDOW_TEARDOWN_SECONDS = 0.3
-OPTIONS = {"bedLevelling": True, "flowCali": False, "vibrationCali": False, "timelapse": False}
-JOB = SendJob(Path("plate.3mf"), PrintName("Benchy"), [2], "Bambu Lab X1 Carbon", [], OPTIONS)
-REQUEST = {
-    "targetKind": "any",
-    "printerId": None,
-    "location": None,
-    "dispatch": "now",
-    "plates": [{"plateId": 2, "amsMapping": None}],
-    "forceColorMatch": False,
-    "options": OPTIONS,
+REQUEST_ID = "1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"
+UPLOAD_ID = "9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b"
+MATERIAL_ID = "9d2b7a44-6f0e-4c1b-8e1a-5c3d2b1a0f32"
+PLATES = [{"plate_index": 1, "copies": 3, "materials": [{"filament_index": 2, "material_id": MATERIAL_ID}]}]
+AUTHORIZATION = {
+    "device_code": "d",
+    "user_code": "WDJB-MJHT",
+    "verification_uri": "https://orion.example.org/staff/device",
+    "expires_in": 600,
+    "interval": 0,
 }
+OPTIONS = {"bed_leveling": True, "flow_calibration": False, "vibration_calibration": False, "timelapse": False}
 
 
-class FakeClient:
-    instance_url = "https://b.local"
-
-    def __init__(self, fail_queue=False, failing_plates=(), fail_batch=False, fail_rename=False):
-        self.fail_queue = fail_queue
-        self.failing_plates = set(failing_plates)
-        self.fail_batch = fail_batch
-        self.fail_rename = fail_rename
-        self.uploaded_names = []
-        self.renamed = []
-        self.batches = []
-        self.queued = []
-        self.deleted = []
-        self.uploaded = threading.Event()
-
-    def file_plates(self, file_id):
-        return {"plates": [{"index": 1, "name": "Left"}, {"index": 2, "name": ""}]}
-
-    def upload_file(self, path, filename, on_progress=None):
-        self.uploaded_names.append(filename)
-        if on_progress:
-            on_progress(50, 100)
-            on_progress(100, 100)
-        self.uploaded.set()
-        return {"id": 9}
-
-    def filament_requirements(self, file_id, plate_id):
-        return {"filaments": [{"slot_id": 1, "type": "PLA", "color": "#FFFFFF", "used_grams": 1}]}
-
-    def create_queue_item(self, payload):
-        if self.fail_queue or payload["plate_id"] in self.failing_plates:
-            raise BambuddyError("No active printers for model")
-        self.queued.append(payload)
-
-    def create_batch(self, payload):
-        if self.fail_batch:
-            raise BambuddyError("Forbidden")
-        self.batches.append(payload)
-        return {"id": BATCH_ID}
-
-    def delete_file(self, file_id):
-        self.deleted.append(file_id)
-
-    def rename_file(self, file_id, filename):
-        if self.fail_rename:
-            raise BambuddyError("Invalid filename")
-        self.renamed.append((file_id, filename))
+@pytest.fixture
+def job(tmp_path):
+    sliced = tmp_path / "plate.gcode.3mf"
+    with zipfile.ZipFile(sliced, "w") as archive:
+        archive.writestr("Metadata/plate_1.gcode", "G1")
+    return SendJob(sliced, "Rover arm", tmp_path / "orion", lambda path: path.write_bytes(b"project"))
 
 
-class FakeWindow:
-    """Like OrcaSlicer's window: on_close fires once, and the window stays open a moment after a close request."""
+@pytest.fixture
+def run(sessions, bundles, job):
+    """Runs the flow with `page(window)` as the page. Gives the result, the window and the progress."""
 
-    def __init__(self, on_message, on_close, page_closes_on_send=True):
-        self.on_message = on_message
-        self.on_close = on_close
-        self.page_closes_on_send = page_closes_on_send
-        self.posts = []
-        self.ready = threading.Event()
-        self.close_requested = False
-        self.destroyed = threading.Event()
+    def run(page, is_canceled=lambda: False):
+        windows, progress, failures = [], [], []
 
-    def post(self, data):
-        self.posts.append(data)
-        if data["type"] == "file-ready":
-            self.ready.set()
-        if data["type"] == "send-result" and data["error"] is None and self.page_closes_on_send:
-            self.close()
+        def script(window):
+            try:
+                page(window)
+            except BaseException as error:
+                failures.append(error)
+                window.close()
 
-    def close(self):
-        if self.close_requested:
-            return
-        self.close_requested = True
-        self.on_close()
-        threading.Timer(WINDOW_TEARDOWN_SECONDS, self.destroyed.set).start()
+        def open_window(boot, on_message, on_close):
+            windows.append(FakeWindow(boot, on_message, on_close))
+            threading.Thread(target=script, args=(windows[0],), daemon=True).start()
+            return windows[0]
 
-    def is_open(self):
-        return not self.destroyed.is_set()
+        flow = SendFlow(sessions, bundles, open_window, job)
+        code = flow.run(is_canceled, progress.append)
+        if failures:
+            raise failures[0]
+        return code, windows[0], progress
+
+    return run
 
 
-def run_flow(client, script, is_canceled=lambda: False, on_progress=None, job=JOB, page_closes_on_send=True):
-    windows = []
-
-    def open_window(boot, on_message, on_close):
-        window = FakeWindow(on_message, on_close, page_closes_on_send)
-        windows.append(window)
-        threading.Thread(target=script, args=(window,), daemon=True).start()
-        return window
-
-    result = SendFlow(client, job, open_window).run(is_canceled, on_progress)
-    return result, windows[0]
+def submission(window):
+    return {
+        "submission_id": window.boot["submissionId"],
+        "request_id": REQUEST_ID,
+        "upload_id": UPLOAD_ID,
+        "quote_version": 2,
+        "plates": PLATES,
+        "options": OPTIONS,
+    }
 
 
-def test_upload_progress_reaches_window_and_orca():
-    client = FakeClient()
-    reported = []
+def test_a_send_goes_from_the_file_to_the_plates(run, orion, tmp_path):
+    def page(window):
+        assert window.call("plates")["result"] == [{"plate_index": 1, "name": "Plate 1"}]
+        upload = window.call("upload")["result"]
+        price = {"request_id": REQUEST_ID, "upload_id": upload["upload_id"], "plates": PLATES}
+        assert window.call("previewPrice", request=price)["result"]["quote_version"] == 2
+        threading.Event().wait(0.4)
+        window.call("exportProject")
+        window.call("uploadProject", request_id=REQUEST_ID, printer_model="P1S")
+        window.call("submit", submission=submission(window))
 
-    def script(window):
-        window.ready.wait(2)
-        threading.Event().wait(0.5)
-        window.on_message({"type": "send", "request": REQUEST})
-
-    _, window = run_flow(client, script, on_progress=reported.append)
-    assert [p["percent"] for p in window.posts if p["type"] == "upload-progress"] == [50, 100]
-    assert reported[-1] == 100
-
-
-def test_send_queues_uploaded_file():
-    client = FakeClient()
-
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": REQUEST})
-
-    result, window = run_flow(client, script)
-    assert result == RESULT_OK
-    assert client.queued[0]["library_file_id"] == 9
-    assert client.queued[0]["plate_id"] == 2
-    assert client.queued[0]["target_model"] == "X1C"
-    ready = [p for p in window.posts if p["type"] == "file-ready"][0]
-    assert ready["plates"] == [{"plateId": 2, "name": "Plate 2", "filaments": [{"slotId": 1, "type": "PLA", "color": "#FFFFFF", "usedGrams": 1, "trayInfoIdx": None}], "preview": None}]
-
-
-def test_send_returns_only_after_window_is_gone():
-    client = FakeClient()
-
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": REQUEST})
-
-    result, window = run_flow(client, script, page_closes_on_send=False)
-    assert result == RESULT_OK
-    assert window.close_requested
+    code, window, progress = run(page)
+    assert code == RESULT_OK
+    assert window.events("upload-progress") == [{"type": "upload-progress", "percent": 100}]
+    assert progress == [100]
+    assert orion.of("uploadSlicedFile")[0].query == {"filename": "Rover arm.gcode.3mf"}
+    assert orion.of("uploadProjectFile")[0].query == {"printer_model": "P1S", "name": "Rover arm P1S"}
+    assert orion.of("submitPlates")[0].body["submission_id"] == window.boot["submissionId"]
     assert not window.is_open()
+    assert list((tmp_path / "orion").glob("*.3mf")) == []
 
 
-def test_queue_error_is_shown_and_window_stays_open():
-    client = FakeClient(fail_queue=True)
+def test_a_repeat_after_no_answer_makes_the_plates_one_time(run, orion):
+    orion.replies["submitPlates"] = [(502, "Bad gateway")]
 
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": REQUEST})
-        while not any(p["type"] == "send-result" for p in window.posts):
+    def page(window):
+        assert window.call("submit", submission=submission(window))["error"]["type"] == "unavailable"
+        window.call("submit", submission=submission(window))
+
+    assert run(page)[0] == RESULT_OK
+    assert len(orion.of("submitPlates")) == 2
+    assert len(orion.submissions) == 1
+
+
+def test_a_refusal_keeps_the_window_open(run, orion):
+    orion.refuse("submitPlates", 409, "quote_version_changed")
+
+    def page(window):
+        assert window.call("submit", submission=submission(window))["error"]["type"] == "quote_version_changed"
+        assert window.is_open()
+        window.close()
+
+    assert run(page)[0] == RESULT_CANCELED
+
+
+def test_a_close_during_the_submission_keeps_its_result(run, orion):
+    def page(window):
+        threading.Thread(target=window.call, args=("submit",), kwargs={"submission": submission(window)}).start()
+        while not orion.of("submitPlates"):
             pass
         window.close()
 
-    result, window = run_flow(client, script)
-    assert result == RESULT_CANCELED
-    assert {"type": "send-result", "error": "No active printers for model"} in window.posts
-    assert eventually(lambda: client.deleted == [9])
+    assert run(page)[0] == RESULT_OK
 
 
-def test_closing_window_cancels_and_deletes_upload():
-    client = FakeClient()
+def test_cancel_in_orcaslicer_closes_the_window(run):
+    code, window, _ = run(lambda window: None, is_canceled=lambda: True)
+    assert code == RESULT_CANCELED
+    assert not window.is_open()
 
-    def script(window):
-        window.ready.wait(2)
+
+def test_the_window_signs_in_and_continues(run, sessions, orion, monkeypatch):
+    sessions.clear()
+    orion.token = ""
+    opened = []
+    monkeypatch.setattr("orion.flow.webbrowser.open", opened.append)
+    orion.replies["startDeviceAuthorization"] = [(200, AUTHORIZATION)]
+
+    def page(window):
+        assert "identity" not in window.boot
+        assert window.call("printers")["error"]["type"] == "unauthorized"
+        assert window.call("signIn")["result"] == {"email": "staff@example.org", "name": "Test Staff"}
+        assert window.call("printers")["result"]["printers"][0]["name"] == "P1S A"
         window.close()
 
-    result, _ = run_flow(client, script)
-    assert result == RESULT_CANCELED
-    assert eventually(lambda: client.deleted == [9])
+    _, window, _ = run(page)
+    assert window.events("sign-in-code") == [{"type": "sign-in-code", "user_code": "WDJB-MJHT", "expires_in": 600}]
+    assert opened == ["https://orion.example.org/staff/device"]
 
 
-def test_orca_cancel_closes_window():
-    client = FakeClient()
-    result, _ = run_flow(client, lambda window: None, is_canceled=lambda: client.uploaded.is_set())
-    assert result == RESULT_CANCELED
+def test_a_blocked_browser_does_not_stop_the_sign_in(run, sessions, orion, monkeypatch):
+    sessions.clear()
 
+    def deny(url):
+        raise PermissionError("audit permission required")
 
-def test_renamed_print_keeps_plate_suffix():
-    client = FakeClient()
-    job = SendJob(Path("plate.3mf"), PrintName("Benchy", "_plate_2"), [2], "X1C", [], OPTIONS)
+    monkeypatch.setattr("orion.flow.webbrowser.open", deny)
+    orion.replies["startDeviceAuthorization"] = [(200, AUTHORIZATION)]
 
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": {**REQUEST, "printName": "Boat"}})
-
-    flow = SendFlow(client, job, lambda boot, on_message, on_close: start(script, FakeWindow(on_message, on_close)))
-    assert flow.run(lambda: False) == RESULT_OK
-    assert client.uploaded_names == ["Benchy_plate_2.gcode.3mf"]
-    assert client.renamed == [(9, "Boat_plate_2.gcode.3mf")]
-    assert flow.summary.startswith("Boat_plate_2.gcode.3mf is queued")
-
-
-def test_unchanged_name_is_not_renamed():
-    client = FakeClient()
-    send_once(client, {**REQUEST, "printName": "Benchy"}, JOB)
-    assert client.renamed == []
-
-
-def test_failed_rename_keeps_window_open():
-    client = FakeClient(fail_rename=True)
-
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": {**REQUEST, "printName": "a/b"}})
-        eventually(lambda: any(p["type"] == "send-result" for p in window.posts))
+    def page(window):
+        assert "result" in window.call("signIn")
         window.close()
 
-    result, window = run_flow(client, script)
-    assert result == RESULT_CANCELED
-    assert {"type": "send-result", "error": "Could not rename the file: Invalid filename"} in window.posts
-    assert client.queued == []
-
-
-def eventually(check, timeout=2.0):
-    done = threading.Event()
-    deadline = threading.Timer(timeout, done.set)
-    deadline.start()
-    while not check() and not done.wait(0.01):
-        pass
-    deadline.cancel()
-    return check()
-
-
-def test_print_all_queues_each_selected_plate():
-    client = FakeClient(failing_plates={3})
-    job = SendJob(Path("plate.3mf"), PrintName("Benchy"), [1, 2, 3], "X1C", [], OPTIONS)
-    request = {
-        **REQUEST,
-        "targetKind": "printer",
-        "printerId": 7,
-        "plates": [{"plateId": 1, "amsMapping": [0]}, {"plateId": 3, "amsMapping": [1]}],
-    }
-
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": request})
-
-    windows = []
-
-    def open_window(boot, on_message, on_close):
-        window = FakeWindow(on_message, on_close)
-        windows.append(window)
-        threading.Thread(target=script, args=(window,), daemon=True).start()
-        return window
-
-    flow = SendFlow(client, job, open_window)
-    assert flow.run(lambda: False) == RESULT_OK
-
-    ready = [p for p in windows[0].posts if p["type"] == "file-ready"][0]
-    assert [(p["plateId"], p["name"]) for p in ready["plates"]] == [(1, "Left"), (2, "Plate 2"), (3, "Plate 3")]
-    assert [(q["plate_id"], q["ams_mapping"]) for q in client.queued] == [(1, [0])]
-    assert flow.summary.startswith("Benchy.gcode.3mf is queued")
-    assert "Not queued: plate 3: No active printers for model" in flow.summary
-
-
-MULTI_PLATE_JOB = SendJob(Path("plate.3mf"), PrintName("Benchy"), [1, 2], "X1C", [], OPTIONS)
-GROUPED_REQUEST = {
-    **REQUEST,
-    "groupPlates": True,
-    "plates": [{"plateId": 1, "amsMapping": None}, {"plateId": 2, "amsMapping": None}],
-}
-
-
-def send_once(client, request, job=MULTI_PLATE_JOB):
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": request})
-
-    flow = SendFlow(client, job, lambda boot, on_message, on_close: start(script, FakeWindow(on_message, on_close)))
-    return flow, flow.run(lambda: False)
-
-
-def start(script, window):
-    threading.Thread(target=script, args=(window,), daemon=True).start()
-    return window
-
-
-def test_grouped_plates_share_one_batch():
-    client = FakeClient()
-    _, result = send_once(client, GROUPED_REQUEST)
-    assert result == RESULT_OK
-    assert client.batches == [{"name": "Benchy · 2 plates", "library_file_id": 9}]
-    assert [q["batch_id"] for q in client.queued] == [BATCH_ID, BATCH_ID]
-
-
-def test_one_plate_is_never_grouped():
-    client = FakeClient()
-    send_once(client, {**GROUPED_REQUEST, "plates": [{"plateId": 1, "amsMapping": None}]})
-    assert client.batches == []
-    assert "batch_id" not in client.queued[0]
-
-
-def test_failed_batch_still_queues_plates_ungrouped():
-    client = FakeClient(fail_batch=True)
-    flow, result = send_once(client, GROUPED_REQUEST)
-    assert result == RESULT_OK
-    assert [q["plate_id"] for q in client.queued] == [1, 2]
-    assert flow.summary.endswith("Not grouped as a batch: Forbidden")
-
-
-def test_retry_after_failed_send_reuses_batch():
-    client = FakeClient(fail_queue=True)
-
-    def script(window):
-        window.ready.wait(2)
-        window.on_message({"type": "send", "request": GROUPED_REQUEST})
-        eventually(lambda: any(p["type"] == "send-result" for p in window.posts))
-        client.fail_queue = False
-        window.on_message({"type": "send", "request": GROUPED_REQUEST})
-
-    flow = SendFlow(client, MULTI_PLATE_JOB, lambda boot, on_message, on_close: start(script, FakeWindow(on_message, on_close)))
-    assert flow.run(lambda: False) == RESULT_OK
-    assert len(client.batches) == 1
-    assert [q["batch_id"] for q in client.queued] == [BATCH_ID, BATCH_ID]
+    run(page)

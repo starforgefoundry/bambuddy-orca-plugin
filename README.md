@@ -1,21 +1,37 @@
-# Bambuddy for OrcaSlicer
+# Orion for OrcaSlicer
 
-OrcaSlicer 2.5 plugin that imports the printer models on a Bambuddy instance as printer profiles and sends prints to the Bambuddy queue.
+An OrcaSlicer 2.5 plugin that sends sliced plates to Orion, and keeps the hosted presets of Orion in OrcaSlicer. It connects only to Orion, not to a printer.
 
-Browser sign-in needs Bambuddy 1.2.5.7.9 or later (device sign-in at `/connect`). Older instances sign in with an API key instead.
-
-## Build
+## Build and test
 
 ```sh
-mise run build   # dist/Bambuddy-<version>-py3-none-any.whl
 mise run test
+mise run build      # dist/orion-<version>-py3-none-any.whl
+mise run contract   # after a change of contract/plugin-api.yaml
 ```
 
-## Use
+`contract/plugin-api.yaml` is a copy of the contract of Orion. The types for Python and TypeScript come from it.
 
-1. OrcaSlicer → Plugins → Install local → pick the wheel, then enable it.
-2. Run **Connect to Bambuddy**, enter the instance URL, and sign in on the instance's own login page (password or SSO). If the instance has no `/connect`, paste an API key from Settings → API Keys.
-3. Restart OrcaSlicer. The printer list now has one `Bambuddy - <model> <nozzle> nozzle` profile per printer model and nozzle size on the instance.
-4. Slice, then Print or Send. After OrcaSlicer's dialog, the Bambuddy window lets you rename the print (the plate suffix is kept), pick any printer of that model or a specific printer, a printer group, the filament mapping, and whether to start now or wait in the queue.
+To see each state of the windows, run `mise x -- pnpm dev` in `ui/` and open `/?state=<name>&theme=dark`. `ui/src/dev/orca.ts` has the names.
 
-Dual-nozzle models (H2D, H2D Pro, H2C, X2D) are skipped for now.
+## Install
+
+1. In OrcaSlicer, open Plugins → Install local and select the wheel.
+2. Disable the Bambuddy plugin. The two plugins can stay installed, but enable only one.
+3. Run **Orion account** and type the code in Orion.
+4. Select a printer preset of the OrionFarm bundle, slice, then Print.
+
+## Publish a preset
+
+1. In OrcaSlicer, change a preset and save it with a new name. Keep it selected.
+2. Open **Orion account** and select Publish. A filament needs a product.
+
+## Test in OrcaSlicer without Orion
+
+WARNING: OrcaSlicer keeps its cloud sign-in in the key store of the computer, not in the data folder. Without the first command below, the test uses your real Orca account.
+
+```sh
+mkdir -p /tmp/orca-test && echo '{"app":{"use_encrypted_token_file":"true"}}' > /tmp/orca-test/OrcaSlicer.conf
+cd plugin && uv run --group dev python tests/fake_orion.py 8787
+ORION_URL=http://127.0.0.1:8787 /Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer --datadir /tmp/orca-test
+```
