@@ -15,7 +15,7 @@ def directory(tmp_path):
 
 def test_writes_the_presets_and_reloads(bundles, sessions, directory, reloaded):
     bundles.sync(sessions.client())
-    assert sorted(str(path.relative_to(directory)) for path in directory.rglob("*") if path.is_file()) == [
+    assert sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()) == [
         "bundle_metadata.json",
         "filament/Bambu Lab PLA Basic Cobalt P1S.json",
         MACHINE,
