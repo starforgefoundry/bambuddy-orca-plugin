@@ -14,7 +14,6 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/orion"]
-artifacts = ["src/orion/web/index.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

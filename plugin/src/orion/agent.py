@@ -12,11 +12,9 @@ from orca.printer_agent import AgentInfo, PrinterAgentBase
 
 from . import __version__
 from .bundle import AGENT_ID
-from .contract import SubmissionResult
 from .device import DEVICE_NAME, DeviceProfile, push_status, reply_to, ssdp_announcement
-from .runtime import BUNDLES, PLUGIN_DIR, QUEUE_URL, SESSIONS
-from .send_flow import SendFlow, SendJob
-from .web import render_page
+from .runtime import BUNDLES, PLUGIN_DIR, SESSIONS
+from .send_flow import Notice, SendFlow, SendJob
 
 RESULT_FAILED = -1
 CONNECT_STATUS_OK = 0
@@ -30,23 +28,22 @@ def _now_ms() -> int:
     return int(time.time() * 1000)
 
 
-def notify_sent(result: SubmissionResult) -> None:
+def show_notice(notice: Notice) -> None:
     """A toast in the plater, because the print job itself finishes without one."""
 
-    def open_queue() -> bool:
-        webbrowser.open(QUEUE_URL)
+    def open_link() -> bool:
+        webbrowser.open(notice.link_url)
         return True
 
-    plates = ", ".join(f"{plate['name']} × {plate['copies']}" for plate in result["plates"])
     orca.host.ui.push_notification(
-        orca.host.ui.NotificationLevel.RegularNotificationLevel, f"Sent to Orion: {plates}", "Open Orion", open_queue
+        orca.host.ui.NotificationLevel.RegularNotificationLevel, notice.text, notice.link_text, open_link
     )
 
 
-def open_send_window(boot: dict[str, Any], on_message: Callable[[Any], None], on_close: Callable[[], None]) -> Any:
+def open_send_window(html: str, on_message: Callable[[Any], None], on_close: Callable[[], None]) -> Any:
     width, height = SEND_WINDOW_SIZE
     return orca.host.ui.create_window(
-        html=render_page(boot),
+        html=html,
         title="Send to Orion",
         width=width,
         height=height,
@@ -163,9 +160,9 @@ class OrionAgent(PrinterAgentBase):
         job = SendJob(Path(params.filename), params.project_name, PLUGIN_DIR, export_project)
         flow = SendFlow(SESSIONS, BUNDLES, open_send_window, job)
         code = flow.run(lambda: bool(cancel_fn and cancel_fn()), report_upload)
-        if flow.result:
+        if flow.notice:
             # Orca hides a widget from this thread for a finished stage, which deadlocks Windows while we hold the GIL.
-            notify_sent(flow.result)
+            show_notice(flow.notice)
         return code
 
     def bind_detect(self, dev_ip: str, sec_link: str, detect: Any) -> int:

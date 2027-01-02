@@ -28,7 +28,6 @@ def test_writes_the_presets_and_reloads(bundles, sessions, directory, reloaded):
         "orion.example.org",
         "Bambu Lab P1S 0.4 nozzle",
     )
-    assert [product["material_type"] for product in bundles.products] == ["PLA Basic"]
     assert reloaded == ["orionfarm"]
 
 

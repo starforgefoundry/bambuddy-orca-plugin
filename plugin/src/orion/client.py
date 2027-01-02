@@ -1,32 +1,19 @@
 """Client of the Orion plugin API (contract/plugin-api.yaml), on the standard library."""
 
 import json
+import re
 from collections.abc import Callable, Iterable, Iterator
 from http import HTTPStatus
 from http.client import HTTPConnection, HTTPException, HTTPResponse, HTTPSConnection
 from pathlib import Path
 from typing import Any, NamedTuple, cast
-from urllib.parse import quote, urlencode, urlsplit
+from urllib.parse import urlencode, urlsplit
 
-from .contract import (
-    Bundle,
-    DeviceAuthorization,
-    DeviceToken,
-    Error,
-    Me,
-    PricePreview,
-    PricePreviewRequest,
-    PrinterList,
-    ProjectFile,
-    PublishPreset,
-    PublishResult,
-    RequestList,
-    Submission,
-    SubmissionResult,
-    Upload,
-)
+from .contract import Bundle, DeviceAuthorization, DeviceToken, Error
 
 API_PREFIX = "/api/farm/v1"
+API_PATH = re.compile(rf"{API_PREFIX}(/[\w-]+)+", re.ASCII)
+PAGE_TIMEOUT_SECONDS = 10
 TIMEOUT_SECONDS = 30
 UPLOAD_TIMEOUT_SECONDS = 600
 UPLOAD_CHUNK_BYTES = 256 * 1024
@@ -71,47 +58,21 @@ class OrionClient:
         return self._post("/device/token", {"device_code": device_code})
 
     def revoke_token(self) -> None:
-        self._request("DELETE", "/token")
+        self._request("DELETE", f"{API_PREFIX}/token")
 
-    def me(self) -> Me:
-        return self._get("/me")
+    def check_page(self, path: str) -> None:
+        self._request("GET", path, timeout=PAGE_TIMEOUT_SECONDS)
 
     def bundle(self, etag: str | None) -> FetchedBundle | None:
         """None when the bundle did not change after `etag`."""
-        response, raw = self._request("GET", "/profiles/bundle", headers={"If-None-Match": etag} if etag else {})
+        response, raw = self._request("GET", f"{API_PREFIX}/profiles/bundle", headers={"If-None-Match": etag} if etag else {})
         if response.status == HTTPStatus.NOT_MODIFIED:
             return None
         return FetchedBundle(json.loads(raw), response.getheader("ETag", ""))
 
-    def publish(self, preset: PublishPreset) -> PublishResult:
-        return self._post("/profiles", preset)
-
-    def printers(self) -> PrinterList:
-        return self._get("/printers")
-
-    def requests(self, query: str) -> RequestList:
-        return self._get(f"/requests?{urlencode({'query': query})}")
-
-    def upload(self, path: Path, filename: str, on_progress: Progress) -> Upload:
-        return self._post_file(f"/uploads?{urlencode({'filename': filename})}", path, on_progress)
-
-    def upload_project_file(self, request_id: str, printer_model: str, name: str, path: Path) -> ProjectFile:
-        query = urlencode({"printer_model": printer_model, "name": name})
-        return self._post_file(f"/requests/{quote(request_id, safe='')}/project-files?{query}", path)
-
-    def price_preview(self, request: PricePreviewRequest) -> PricePreview:
-        return self._post("/price-preview", request)
-
-    def submit(self, submission: Submission) -> SubmissionResult:
-        return self._post("/submissions", submission)
-
-    def _get(self, path: str) -> Any:
-        return json.loads(self._request("GET", path)[1])
-
-    def _post(self, path: str, payload: Any) -> Any:
-        return json.loads(self._request("POST", path, json.dumps(payload).encode(), {"Content-Type": JSON_TYPE})[1])
-
-    def _post_file(self, path: str, file: Path, on_progress: Progress | None = None) -> Any:
+    def upload(self, path: str, query: dict[str, str], file: Path, on_progress: Progress) -> Any:
+        if not API_PATH.fullmatch(path):
+            raise ValueError("The path is not a path of the Orion API.")
         total = file.stat().st_size
 
         def body() -> Iterator[bytes]:
@@ -120,11 +81,14 @@ class OrionClient:
                 while chunk := source.read(UPLOAD_CHUNK_BYTES):
                     yield chunk
                     sent += len(chunk)
-                    if on_progress:
-                        on_progress(sent, total)
+                    on_progress(sent, total)
 
         headers = {"Content-Type": FILE_TYPE, "Content-Length": str(total)}
-        return json.loads(self._request("POST", path, body(), headers, UPLOAD_TIMEOUT_SECONDS)[1])
+        return json.loads(self._request("POST", f"{path}?{urlencode(query)}", body(), headers, UPLOAD_TIMEOUT_SECONDS)[1])
+
+    def _post(self, path: str, payload: Any) -> Any:
+        body = json.dumps(payload).encode()
+        return json.loads(self._request("POST", f"{API_PREFIX}{path}", body, {"Content-Type": JSON_TYPE})[1])
 
     def _request(
         self,
@@ -142,7 +106,7 @@ class OrionClient:
         connection = connection_class(self._url.netloc, timeout=timeout)
         try:
             try:
-                connection.request(method, f"{API_PREFIX}{path}", body=body, headers=headers)
+                connection.request(method, path, body=body, headers=headers)
             except (BrokenPipeError, ConnectionResetError):
                 # Orion can refuse a large file before its end, and then the reply has the reason.
                 pass

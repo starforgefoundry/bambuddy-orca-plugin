@@ -1,11 +1,7 @@
-"""An Orion made from contract/plugin-api.yaml: it checks each request against the contract and sends the examples.
-
-Run it for a test in OrcaSlicer: `uv run python tests/fake_orion.py 8787`
-"""
+"""An Orion made from contract/plugin-api.yaml: it checks each request against the contract and sends the examples."""
 
 import json
 import re
-import sys
 import threading
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -42,7 +38,7 @@ class FakeOrion:
     url: str = ""
     calls: list[Call] = field(default_factory=list)
     replies: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
-    submissions: dict[str, Any] = field(default_factory=dict)
+    page_status: int = 200
 
     def of(self, operation: str) -> list[Call]:
         return [call for call in self.calls if call.operation == operation]
@@ -82,6 +78,8 @@ def _handler(orion: FakeOrion) -> type[BaseHTTPRequestHandler]:
 
         def _serve(self) -> None:
             url = urlsplit(self.path)
+            if not url.path.startswith(PREFIX):
+                return self._send(orion.page_status, None)
             path = url.path.removeprefix(PREFIX)
             operation = next(o for m, p, o in OPERATIONS if m == self.command.lower() and p.match(path))
             query = {name: values[0] for name, values in parse_qs(url.query).items()}
@@ -112,8 +110,6 @@ def _handler(orion: FakeOrion) -> type[BaseHTTPRequestHandler]:
                 orion.token = ""
             if name == "getBundle" and self.headers["If-None-Match"] == ETAG:
                 return 304, None
-            if name == "submitPlates":
-                return status, orion.submissions.setdefault(body["submission_id"], reply)
             return status, reply
 
         def _send(self, status: int, reply: Any) -> None:
@@ -136,14 +132,3 @@ def serve(orion: FakeOrion, port: int = 0) -> ThreadingHTTPServer:
     threading.Thread(target=server.serve_forever, args=(SHUTDOWN_POLL_SECONDS,), daemon=True).start()
     return server
 
-
-if __name__ == "__main__":
-    fake = FakeOrion()
-    serve(fake, int(sys.argv[1]))
-    print(fake.url, flush=True)
-    shown = 0
-    while True:
-        threading.Event().wait(0.5)
-        for call in fake.calls[shown:]:
-            print(call.operation, call.query, len(call.body), flush=True)
-        shown = len(fake.calls)
