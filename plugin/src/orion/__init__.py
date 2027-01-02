@@ -1,6 +1,6 @@
 """Orion plugin for OrcaSlicer."""
 
-__version__ = "0.7.0"  # x-release-please-version
+__version__ = "0.7.1"  # x-release-please-version
 
 try:
     import orca
