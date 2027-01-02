@@ -1,18 +1,14 @@
 <script lang="ts">
-  import { VIEW_CONNECT, VIEW_SEND, type Boot } from '$lib/types'
-  import ConnectView from './views/ConnectView.svelte'
-  import SendView from './views/SendView.svelte'
-  import SettingsView from './views/SettingsView.svelte'
-
-  let { boot }: { boot: Boot } = $props()
+  import type { Boot, Bridge } from '$lib/bridge'
+  import AccountWindow from './account/AccountWindow.svelte'
+  import SendWindow from './send/SendWindow.svelte'
+  let { boot, bridge }: { boot: Boot; bridge: Bridge } = $props()
 </script>
 
-<main class="min-h-screen bg-background p-4 text-[13px] text-foreground">
-  {#if boot.view === VIEW_CONNECT}
-    <ConnectView {boot} />
-  {:else if boot.view === VIEW_SEND}
-    <SendView {boot} />
+<main class="flex h-dvh flex-col overflow-hidden bg-background text-[13px] text-foreground">
+  {#if boot.view === 'send'}
+    <SendWindow {boot} {bridge} />
   {:else}
-    <SettingsView />
+    <AccountWindow {boot} {bridge} />
   {/if}
 </main>

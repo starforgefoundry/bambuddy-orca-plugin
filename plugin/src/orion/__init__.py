@@ -1,0 +1,11 @@
+"""Orion plugin for OrcaSlicer."""
+
+__version__ = "0.5.0"  # x-release-please-version
+
+try:
+    import orca
+except ImportError:  # imported outside OrcaSlicer, e.g. by the test suite
+    orca = None
+
+if orca is not None:
+    from .plugin import OrionPlugin as OrionPlugin

@@ -1,0 +1,1065 @@
+openapi: 3.1.0
+info:
+  title: Orion plugin API
+  version: 1.0.0
+  description: |
+    The OrcaSlicer plugin calls this API of Orion (design 1.10, 2.10, 3.8, 4.2).
+    The plugin does not connect to OrionFarm or to a printer.
+
+    Rules for all calls:
+    - JSON names are snake_case. Times are RFC 3339 in UTC. Amounts are cents. Weights are milligrams.
+    - No field is `null`. An empty value is absent.
+    - Each call, but not the two `/device` calls, needs the API token. Orion checks at each call that the email of the token is a staff email.
+    - Each error has the `Error` form with the content type `application/problem+json`. `type` is a value of `ErrorCode`.
+    - `printer_model` is the short model name: `P1S` or `H2S`.
+    - One print request can have several sends, each for one printer model. The plates, the price and the quote version are for the full request.
+servers:
+  - url: https://orion.example.org/api/farm/v1
+security:
+  - apiToken: []
+tags:
+  - name: sign-in
+    description: Device sign-in and the staff member
+  - name: profiles
+    description: The hosted presets
+  - name: send
+    description: The send dialog
+
+paths:
+  /device/authorization:
+    post:
+      operationId: startDeviceAuthorization
+      tags: [sign-in]
+      summary: Start the device sign-in (RFC 8628)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceAuthorizationRequest' }
+            example: { device_name: Laptop 3 }
+      responses:
+        '200':
+          description: The codes. The plugin opens `verification_uri` in the system browser, and the staff member types `user_code` there.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceAuthorization' }
+              example:
+                device_code: Zm9ydHktdGhyZWUtY2hhcmFjdGVycy1vZi1yYW5kb20tdGV4
+                user_code: WDJB-MJHT
+                verification_uri: https://orion.example.org/staff/device
+                expires_in: 600
+                interval: 5
+        '400': { $ref: '#/components/responses/Error' }
+
+  /device/token:
+    post:
+      operationId: pollDeviceToken
+      tags: [sign-in]
+      summary: Ask for the API token, each `interval` seconds
+      description: |
+        `400` with the code `authorization_pending`, `slow_down`, `access_denied` or `expired_token` (RFC 8628, section 3.5).
+        After `slow_down` the plugin adds 5 s to its interval. The token is given one time.
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DeviceTokenRequest' }
+            example: { device_code: Zm9ydHktdGhyZWUtY2hhcmFjdGVycy1vZi1yYW5kb20tdGV4 }
+      responses:
+        '200':
+          description: The staff member approved the sign-in.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DeviceToken' }
+              example:
+                access_token: c3RhZmYtdG9rZW4td2l0aC1mb3J0eS10aHJlZS1jaGFyYWN0
+                token_type: Bearer
+                email: staff@example.org
+                name: Test Staff
+        '400':
+          description: No token yet, or no token any more.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { type: authorization_pending, title: Bad Request, status: 400 }
+
+  /token:
+    delete:
+      operationId: revokeToken
+      tags: [sign-in]
+      summary: Revoke the token of this call (sign-out)
+      responses:
+        '204':
+          description: The token is revoked.
+        '401': { $ref: '#/components/responses/Error' }
+
+  /me:
+    get:
+      operationId: getMe
+      tags: [sign-in]
+      summary: The staff member and the print budget
+      responses:
+        '200':
+          description: The staff member.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+              example:
+                email: staff@example.org
+                name: Test Staff
+                budget: { limit_cents: 2000, used_cents: 850, reserved_cents: 120, remainder_cents: 1030 }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /profiles/bundle:
+    get:
+      operationId: getBundle
+      tags: [profiles]
+      summary: The hosted presets
+      description: |
+        The plugin calls this at sign-in, at each OrcaSlicer start and before each send.
+        It writes each preset to `<bundle folder>/<kind>/<name>.json`, removes the files that the bundle does not have, and loads the bundle again.
+      parameters:
+        - name: If-None-Match
+          in: header
+          schema: { type: string }
+      responses:
+        '200':
+          description: The bundle. The header `ETag` is a hash of the presets and the sale prices.
+          headers:
+            ETag:
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Bundle' }
+              example:
+                bundle_id: orionfarm
+                name: OrionFarm
+                products:
+                  - { id: 4c0d2a7e-1b3f-4e5a-9c8d-7f6e5d4c3b2a, vendor: Bambu Lab, material_type: PLA Basic, filament_type: PLA }
+                presets:
+                  - kind: machine
+                    name: Farm P1S 0.4
+                    printer_model: P1S
+                    content: { type: machine, name: Farm P1S 0.4, from: User, instantiation: 'true', inherits: Bambu Lab P1S 0.4 nozzle, printer_settings_id: Farm P1S 0.4, version: 2.5.0.0 }
+                  - kind: process
+                    name: Farm P1S 0.20mm
+                    printer_model: P1S
+                    content: { type: process, name: Farm P1S 0.20mm, from: User, instantiation: 'true', inherits: 0.20mm Standard @BBL X1C, print_settings_id: Farm P1S 0.20mm, brim_type: no_brim, time_cost: '0', version: 2.5.0.0 }
+                  - kind: filament
+                    name: Bambu Lab PLA Basic Cobalt P1S
+                    printer_model: P1S
+                    material_id: 6a1d5c0e-2f6f-4f38-9b55-0a2c1f7e4d21
+                    content: { type: filament, name: Bambu Lab PLA Basic Cobalt P1S, from: User, instantiation: 'true', inherits: Bambu PLA Basic @BBL X1C, filament_settings_id: [Bambu Lab PLA Basic Cobalt P1S], default_filament_colour: ['#255AAC'], filament_cost: ['40'], version: 2.5.0.0 }
+        '304':
+          description: The bundle did not change.
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /profiles:
+    post:
+      operationId: publishPreset
+      tags: [profiles]
+      summary: Publish a preset
+      description: |
+        A publish replaces the hosted preset of this kind and printer model.
+        For `filament`, Orion makes one preset for each colour of the product.
+        `409 brim_on`: a process preset has a `brim_type` that is not `no_brim`. The plugin asks the staff member, then sends the call again with `confirm_brim = true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PublishPreset' }
+            example:
+              kind: filament
+              printer_model: P1S
+              product_id: 4c0d2a7e-1b3f-4e5a-9c8d-7f6e5d4c3b2a
+              inherits: Bambu PLA Basic @BBL X1C
+              settings: { nozzle_temperature: ['220'], filament_max_volumetric_speed: ['21'] }
+      responses:
+        '200':
+          description: The names of the presets that Orion made.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublishResult' }
+              example: { names: [Bambu Lab PLA Basic Cobalt P1S, Bambu Lab PLA Basic White P1S] }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+
+  /printers:
+    get:
+      operationId: listPrinters
+      tags: [send]
+      summary: The printers, with the materials in their slots
+      responses:
+        '200':
+          description: The printers. Empty when OrionFarm is offline.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PrinterList' }
+              example:
+                printers:
+                  - id: p1s-1
+                    name: P1S A
+                    model: P1S
+                    slots:
+                      - slot: 0
+                        material: { id: 9d2b7a44-6f0e-4c1b-8e1a-5c3d2b1a0f32, product_id: 4c0d2a7e-1b3f-4e5a-9c8d-7f6e5d4c3b2a, vendor: Bambu Lab, material_type: PLA Basic, color_name: White, color_hex: '#FAFAFA', sale_cents_per_kg: 4000 }
+                      - slot: 1
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /requests:
+    get:
+      operationId: listRequests
+      tags: [send]
+      summary: Open print requests
+      description: The requests that are not Picked Up and not Canceled, newest first, 20 at most. `query` searches the project name and the customer name.
+      parameters:
+        - name: query
+          in: query
+          schema: { type: string }
+      responses:
+        '200':
+          description: The requests, each with the plates and the project files that it has from earlier sends.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RequestList' }
+              example:
+                requests:
+                  - id: 1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9
+                    project_name: Rover arm
+                    customer_name: Test Customer
+                    status: in_queue
+                    is_quote: true
+                    quote_version: 2
+                    payment_status: quote
+                    payer: customer
+                    hold_for_payment: true
+                    plates:
+                      - { id: 8a7b6c5d-4e3f-4a2b-9c1d-0e9f8a7b6c5d, name: Arm left, printer_model: H2S, copies: 4, status: held, hold: quote }
+                    project_files:
+                      - { id: 3c4d5e6f-7a8b-4c9d-8e0f-1a2b3c4d5e6f, request_id: 1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9, printer_model: H2S, name: Rover arm H2S, version: 1, uploaded_at: '2027-01-04T10:00:00Z' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+
+  /uploads:
+    post:
+      operationId: uploadSlicedFile
+      tags: [send]
+      summary: Upload a sliced 3MF and get its manifest
+      description: |
+        The body is the file, as a stream. The plugin starts the upload when the send dialog opens.
+        Orion stores the file by its SHA-256: a second upload of the same file gives the same manifest.
+        Orion deletes an upload that has no plate after 24 hours.
+        The manifest has only the plates that are sliced and only the filaments that each plate uses.
+      parameters:
+        - name: filename
+          in: query
+          required: true
+          schema: { type: string }
+          example: rover-arm.gcode.3mf
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: The upload and its manifest.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Upload' }
+              example:
+                upload_id: 9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b
+                sha256: 2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae
+                size_bytes: 4812345
+                printer_model: P1S
+                nozzle: '0.4'
+                plates:
+                  - plate_index: 1
+                    name: Arm left
+                    seconds: 5400
+                    milligrams: 42300
+                    brim: false
+                    filaments:
+                      - filament_index: 0
+                        preset_name: _local/orionfarm/Bambu Lab PLA Basic Cobalt P1S
+                        filament_type: PLA
+                        color_hex: '#255AAC'
+                        milligrams: 30100
+                        match: exact
+                        material: { id: 6a1d5c0e-2f6f-4f38-9b55-0a2c1f7e4d21, product_id: 4c0d2a7e-1b3f-4e5a-9c8d-7f6e5d4c3b2a, vendor: Bambu Lab, material_type: PLA Basic, color_name: Cobalt, color_hex: '#255AAC', sale_cents_per_kg: 4000 }
+                        choices: []
+                      - filament_index: 2
+                        preset_name: Generic PLA
+                        filament_type: PLA
+                        color_hex: '#FFFFFF'
+                        milligrams: 12200
+                        match: none
+                        choices:
+                          - { id: 9d2b7a44-6f0e-4c1b-8e1a-5c3d2b1a0f32, product_id: 4c0d2a7e-1b3f-4e5a-9c8d-7f6e5d4c3b2a, vendor: Bambu Lab, material_type: PLA Basic, color_name: White, color_hex: '#FAFAFA', sale_cents_per_kg: 4000 }
+                          - { id: 6a1d5c0e-2f6f-4f38-9b55-0a2c1f7e4d21, product_id: 4c0d2a7e-1b3f-4e5a-9c8d-7f6e5d4c3b2a, vendor: Bambu Lab, material_type: PLA Basic, color_name: Cobalt, color_hex: '#255AAC', sale_cents_per_kg: 4000 }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+        '422':
+          description: The file is not a sliced 3MF, has no sliced plate, or is for a printer model that the farm does not have.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { type: invalid_file, title: Unprocessable Entity, status: 422, detail: The file has no sliced plate. }
+
+  /requests/{request_id}/project-files:
+    post:
+      operationId: uploadProjectFile
+      tags: [send]
+      summary: Upload the project 3MF of one send
+      description: |
+        The body is the file, as a stream. The version number counts for each request and printer model:
+        a file for the P1S does not replace a file for the H2S.
+      parameters:
+        - name: request_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: printer_model
+          in: query
+          required: true
+          schema: { type: string }
+          example: P1S
+        - name: name
+          in: query
+          required: true
+          description: The name that staff see, for example the name of the project in OrcaSlicer.
+          schema: { type: string }
+          example: Rover arm P1S
+      requestBody:
+        required: true
+        content:
+          application/octet-stream:
+            schema: { type: string, format: binary }
+      responses:
+        '200':
+          description: The stored file.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectFile' }
+              example: { id: 7b8c9d0e-1f2a-4b3c-8d4e-5f6a7b8c9d0e, request_id: 1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9, printer_model: P1S, name: Rover arm P1S, version: 1, uploaded_at: '2027-01-04T11:00:00Z' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '413': { $ref: '#/components/responses/Error' }
+
+  /price-preview:
+    post:
+      operationId: previewPrice
+      tags: [send]
+      summary: The price of the request with the new plates. No write.
+      description: |
+        For a request, `bill` is the bill of the full request: the plates that it has and the new plates of this send.
+        `send_cents` is the part that this send adds.
+        For a personal print (`request_id` absent), `personal` is the cost at purchase cost and the budget.
+        `422 no_match`: a filament with `match = none` has no material in `plates`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/PricePreviewRequest' }
+            example:
+              request_id: 1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9
+              upload_id: 9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b
+              plates:
+                - plate_index: 1
+                  copies: 3
+                  materials: [{ filament_index: 2, material_id: 9d2b7a44-6f0e-4c1b-8e1a-5c3d2b1a0f32 }]
+      responses:
+        '200':
+          description: The price.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PricePreview' }
+              examples:
+                request:
+                  value:
+                    quote_version: 2
+                    priced: true
+                    send_cents: 708
+                    bill:
+                      lines:
+                        - { name: 3D Print Material, description: 'PLA Basic Cobalt, 262 g', quantity: 1, unit_cents: 1048 }
+                        - { name: 3D Print Material, description: 'PLA Basic White, 37 g', quantity: 1, unit_cents: 148 }
+                        - { name: Additional Build Plate, quantity: 6, unit_cents: 100 }
+                      discounts: [{ name: Member Discount (10%), cents: 180 }]
+                      additional_fee_cents: 500
+                      subtotal_cents: 1796
+                      total_cents: 2116
+                personal:
+                  value:
+                    priced: true
+                    personal:
+                      cost_cents: 140
+                      over_budget: false
+                      budget: { limit_cents: 2000, used_cents: 850, reserved_cents: 120, remainder_cents: 1030 }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403': { $ref: '#/components/responses/Error' }
+        '404': { $ref: '#/components/responses/Error' }
+        '409': { $ref: '#/components/responses/Error' }
+        '422':
+          description: A filament has no material, or a selected material is not in its `choices`.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                type: no_match
+                title: Unprocessable Entity
+                status: 422
+                detail: Select a material for each filament.
+                errors: [{ name: 'plates[0].filaments[2]', reason: Generic PLA has no material. }]
+
+  /submissions:
+    post:
+      operationId: submitPlates
+      tags: [send]
+      summary: Make the plates and the jobs of one send
+      description: |
+        Orion makes the plates, one job for each copy, their `farm.job` rows and the quote in one transaction.
+        A repeat with the same `submission_id` makes nothing and gives the saved submission with the present status of its plates.
+        `409 quote_version_changed`: the request changed after the price preview. The plugin calls `/price-preview` again and shows the new price.
+        `422 no_match`: as for `/price-preview`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Submission' }
+            example:
+              submission_id: 6f5e4d3c-2b1a-4098-8776-655443322110
+              request_id: 1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9
+              upload_id: 9e8d7c6b-5a4f-4e3d-8c2b-1a0f9e8d7c6b
+              quote_version: 2
+              plates:
+                - plate_index: 1
+                  copies: 3
+                  materials: [{ filament_index: 2, material_id: 9d2b7a44-6f0e-4c1b-8e1a-5c3d2b1a0f32 }]
+              hold_for_payment: true
+              send_quote: false
+              options: { bed_leveling: true, flow_calibration: false, vibration_calibration: false, timelapse: false }
+      responses:
+        '200':
+          description: The plates of this send.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SubmissionResult' }
+              example:
+                quote_version: 3
+                plates:
+                  - { id: 0a1b2c3d-4e5f-4a6b-8c7d-8e9f0a1b2c3d, plate_index: 1, name: Arm left, printer_model: P1S, copies: 3, status: held, hold: quote }
+        '400': { $ref: '#/components/responses/Error' }
+        '401': { $ref: '#/components/responses/Error' }
+        '403':
+          description: The email of the token is not a staff email.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { type: not_staff, title: Forbidden, status: 403, detail: This account is not a staff account. }
+        '404': { $ref: '#/components/responses/Error' }
+        '409':
+          description: The request changed, or it is closed.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example: { type: quote_version_changed, title: Conflict, status: 409, detail: The request has the quote version 3. }
+        '422':
+          description: A filament has no material, a selected material is not in its `choices`, or the target is not correct.
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                type: no_match
+                title: Unprocessable Entity
+                status: 422
+                detail: Select a material for each filament.
+                errors: [{ name: 'plates[0].filaments[2]', reason: Generic PLA has no material. }]
+
+components:
+  securitySchemes:
+    apiToken:
+      type: http
+      scheme: bearer
+      description: The API token of the device sign-in (2.10). Valid for 90 days after its last use.
+
+  responses:
+    Error:
+      description: An error. `type` is the code.
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Error' }
+          example: { type: unauthorized, title: Unauthorized, status: 401 }
+
+  schemas:
+    Error:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { $ref: '#/components/schemas/ErrorCode' }
+        title: { type: string }
+        status: { type: integer }
+        detail:
+          type: string
+          description: A text that the dialog can show.
+        errors:
+          type: array
+          items: { $ref: '#/components/schemas/ErrorItem' }
+
+    ErrorItem:
+      type: object
+      required: [name, reason]
+      properties:
+        name:
+          type: string
+          description: The place of the error in the body, for example `plates[0].filaments[2]`. The numbers are the `plate_index` position in `plates` and the `filament_index`.
+        reason: { type: string }
+
+    ErrorCode:
+      type: string
+      description: |
+        | Code | Status | Meaning |
+        |---|---|---|
+        | `invalid_request` | 400 | The body or a parameter is not correct. |
+        | `authorization_pending`, `slow_down`, `access_denied`, `expired_token` | 400 | Device sign-in (RFC 8628) |
+        | `invalid_grant` | 400 | The `device_code` is not known, or its token was given before. |
+        | `unauthorized` | 401 | The token is absent, wrong, expired or revoked. The plugin starts the sign-in again. |
+        | `not_staff` | 403 | The email of the token is not a staff email. |
+        | `request_not_found`, `upload_not_found`, `product_not_found` | 404 | |
+        | `request_closed` | 409 | The request is Picked Up or Canceled. |
+        | `quote_version_changed` | 409 | `quote_version` is not the current version of the request. |
+        | `brim_on` | 409 | The process preset has a brim, and `confirm_brim` is not `true`. |
+        | `farm_off` | 409 | The farm is off in the Orion settings, so Orion accepts no new file and no new plate. The plugin shows its own short text. |
+        | `file_too_large` | 413 | |
+        | `invalid_file` | 422 | Not a sliced 3MF, no sliced plate, or a printer model that the farm does not have |
+        | `no_match` | 422 | A filament with `match = none` has no material. |
+        | `invalid_material` | 422 | A selected material is not in the `choices` of its filament, or the filament has `match = exact`. |
+        | `wrong_target` | 422 | The target printer is not known, or it has a different model. |
+      enum:
+        - invalid_request
+        - authorization_pending
+        - slow_down
+        - access_denied
+        - expired_token
+        - invalid_grant
+        - unauthorized
+        - not_staff
+        - request_not_found
+        - upload_not_found
+        - product_not_found
+        - request_closed
+        - quote_version_changed
+        - brim_on
+        - farm_off
+        - file_too_large
+        - invalid_file
+        - no_match
+        - invalid_material
+        - wrong_target
+
+    DeviceAuthorizationRequest:
+      type: object
+      required: [device_name]
+      properties:
+        device_name:
+          type: string
+          maxLength: 100
+          description: The name of the computer. Staff see it in the list of tokens.
+
+    DeviceAuthorization:
+      type: object
+      required: [device_code, user_code, verification_uri, expires_in, interval]
+      properties:
+        device_code: { type: string }
+        user_code:
+          type: string
+          description: Eight letters, shown as `XXXX-XXXX`. The staff member types it.
+        verification_uri: { type: string }
+        expires_in:
+          type: integer
+          description: Seconds. 600.
+        interval:
+          type: integer
+          description: Seconds between two polls. 5.
+
+    DeviceTokenRequest:
+      type: object
+      required: [device_code]
+      properties:
+        device_code: { type: string }
+
+    DeviceToken:
+      type: object
+      required: [access_token, token_type, email, name]
+      properties:
+        access_token:
+          type: string
+          description: 32 random bytes as base64url. The plugin keeps it in the key store of the OS.
+        token_type:
+          type: string
+          const: Bearer
+        email: { type: string }
+        name: { type: string }
+
+    Me:
+      type: object
+      required: [email, name, budget]
+      properties:
+        email: { type: string }
+        name: { type: string }
+        budget: { $ref: '#/components/schemas/Budget' }
+
+    Budget:
+      type: object
+      description: The print budget of a staff member, at purchase cost (3.7).
+      required: [used_cents, reserved_cents]
+      properties:
+        limit_cents:
+          type: integer
+          description: The newest limit. Absent for a staff member with no limit.
+        used_cents:
+          type: integer
+          description: The `staff` ledger rows after the newest reset.
+        reserved_cents:
+          type: integer
+          description: The estimates of the personal jobs with no end.
+        remainder_cents:
+          type: integer
+          description: "`limit_cents - used_cents - reserved_cents`. It can be below zero. Absent with no limit."
+
+    Bundle:
+      type: object
+      required: [bundle_id, name, products, presets]
+      properties:
+        bundle_id:
+          type: string
+          description: The folder of the bundle. OrcaSlicer names a preset of it `_local/<bundle_id>/<name>`.
+        name: { type: string }
+        products:
+          type: array
+          description: The products that a filament preset can be published for.
+          items: { $ref: '#/components/schemas/Product' }
+        presets:
+          type: array
+          items: { $ref: '#/components/schemas/Preset' }
+
+    Product:
+      type: object
+      required: [id, vendor, material_type]
+      properties:
+        id: { type: string }
+        vendor: { type: string }
+        material_type: { type: string }
+        filament_type:
+          type: string
+          description: The `filament_type` of the hosted preset. Absent before the first publish.
+
+    Preset:
+      type: object
+      required: [kind, name, printer_model, content]
+      properties:
+        kind: { $ref: '#/components/schemas/PresetKind' }
+        name:
+          type: string
+          description: 'Orion makes the name. It has none of the characters `/ \ < > : " | ? *`.'
+        printer_model: { type: string }
+        material_id:
+          type: string
+          description: Only for `filament`.
+        content:
+          type: object
+          description: The complete preset file, as OrcaSlicer reads it.
+          additionalProperties: true
+
+    PresetKind:
+      type: string
+      description: Equal to the folder name and the `type` field of an OrcaSlicer preset.
+      enum: [machine, filament, process]
+
+    PublishPreset:
+      type: object
+      required: [kind, printer_model, inherits, settings]
+      properties:
+        kind: { $ref: '#/components/schemas/PresetKind' }
+        printer_model: { type: string }
+        product_id:
+          type: string
+          description: Necessary for `filament`.
+        inherits:
+          type: string
+          description: The name of the parent system preset.
+        settings:
+          type: object
+          description: The settings that differ from the parent, with the keys and values of OrcaSlicer.
+          additionalProperties: true
+        confirm_brim: { type: boolean }
+
+    PublishResult:
+      type: object
+      required: [names]
+      properties:
+        names:
+          type: array
+          items: { type: string }
+
+    PrinterList:
+      type: object
+      required: [printers]
+      properties:
+        printers:
+          type: array
+          items: { $ref: '#/components/schemas/Printer' }
+
+    Printer:
+      type: object
+      required: [id, name, model, slots]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        model: { type: string }
+        slots:
+          type: array
+          items: { $ref: '#/components/schemas/PrinterSlot' }
+
+    PrinterSlot:
+      type: object
+      required: [slot]
+      properties:
+        slot: { type: integer }
+        material:
+          $ref: '#/components/schemas/Material'
+          description: Absent for a slot that is not `assigned`.
+
+    Material:
+      type: object
+      required: [id, product_id, vendor, material_type, color_name, color_hex, sale_cents_per_kg]
+      properties:
+        id:
+          type: string
+          description: The id of the Orion material. It is the `material_ref` of OrionFarm.
+        product_id: { type: string }
+        vendor: { type: string }
+        material_type: { type: string }
+        color_name: { type: string }
+        color_hex:
+          type: string
+          pattern: '^#[0-9A-F]{6}$'
+        sale_cents_per_kg: { type: integer }
+
+    RequestList:
+      type: object
+      required: [requests]
+      properties:
+        requests:
+          type: array
+          items: { $ref: '#/components/schemas/Request' }
+
+    Request:
+      type: object
+      required: [id, project_name, customer_name, status, is_quote, quote_version, payer, hold_for_payment, plates, project_files]
+      properties:
+        id: { type: string, format: uuid }
+        project_name: { type: string }
+        customer_name: { type: string }
+        status: { $ref: '#/components/schemas/RequestStatus' }
+        is_quote: { type: boolean }
+        quote_version:
+          type: integer
+          description: The version of the quote or the bill. `0` before the first quote or bill.
+        payment_status:
+          $ref: '#/components/schemas/PaymentStatus'
+          description: Absent when the request has no quote and no bill.
+        payer: { $ref: '#/components/schemas/Payer' }
+        organization_name: { type: string }
+        hold_for_payment: { type: boolean }
+        plates:
+          type: array
+          description: The plates of all sends, also for other printer models. A canceled plate is in the list.
+          items: { $ref: '#/components/schemas/Plate' }
+        project_files:
+          type: array
+          description: The newest version for each printer model.
+          items: { $ref: '#/components/schemas/ProjectFile' }
+
+    RequestStatus:
+      type: string
+      description: The statuses of an open request (2.7).
+      enum: [in_queue, printing, done]
+
+    PaymentStatus:
+      type: string
+      enum: [quote, pending, processing, paid, canceled, refunded]
+
+    Payer:
+      type: string
+      enum: [customer, organization]
+
+    Plate:
+      type: object
+      required: [id, name, printer_model, copies, status]
+      properties:
+        id: { type: string, format: uuid }
+        plate_index:
+          type: integer
+          description: The plate number in its sliced file.
+        name: { type: string }
+        printer_model: { type: string }
+        copies: { type: integer, minimum: 1 }
+        status: { $ref: '#/components/schemas/PlateStatus' }
+        hold:
+          $ref: '#/components/schemas/HoldReason'
+          description: Only for the status `held`.
+
+    PlateStatus:
+      type: string
+      description: |
+        The status of a plate (2.6), first match of its jobs:
+        `held` Held, `check` Check printer, `blocked` Failed with "Retry", `failed` Failed, `stopped` Stopped,
+        `preparing` Preparing, `printing` Printing, `paused` Paused, `queued` Queued, `on_bed` On bed, `done` Done, `canceled` Canceled.
+      enum: [held, check, blocked, failed, stopped, preparing, printing, paused, queued, on_bed, done, canceled]
+
+    HoldReason:
+      type: string
+      enum: [quote, payment, manual]
+
+    ProjectFile:
+      type: object
+      required: [id, request_id, printer_model, name, version, uploaded_at]
+      properties:
+        id: { type: string, format: uuid }
+        request_id: { type: string, format: uuid }
+        printer_model: { type: string }
+        name: { type: string }
+        version:
+          type: integer
+          minimum: 1
+          description: Counts for each request and printer model.
+        uploaded_at: { type: string, format: date-time }
+
+    Upload:
+      type: object
+      required: [upload_id, sha256, size_bytes, printer_model, nozzle, plates]
+      properties:
+        upload_id: { type: string, format: uuid }
+        sha256: { type: string }
+        size_bytes: { type: integer }
+        printer_model: { type: string }
+        nozzle:
+          type: string
+          description: The nozzle diameter of the sliced file, for example `0.4`.
+        plates:
+          type: array
+          items: { $ref: '#/components/schemas/PlateManifest' }
+
+    PlateManifest:
+      type: object
+      required: [plate_index, name, seconds, milligrams, brim, filaments]
+      properties:
+        plate_index:
+          type: integer
+          minimum: 1
+          description: The N of `Metadata/plate_N.gcode`.
+        name:
+          type: string
+          description: The plate name of OrcaSlicer, or `Plate N`.
+        seconds:
+          type: integer
+          description: The time estimate of the slicer.
+        milligrams:
+          type: integer
+          description: The sum of the filaments.
+        brim:
+          type: boolean
+          description: "`true`: the dialog shows the brim warning."
+        filaments:
+          type: array
+          items: { $ref: '#/components/schemas/FilamentManifest' }
+
+    FilamentManifest:
+      type: object
+      required: [filament_index, preset_name, filament_type, color_hex, milligrams, match, choices]
+      properties:
+        filament_index:
+          type: integer
+          minimum: 0
+          description: The index in the filament list of the project. The `id` in `slice_info.config` is this index plus 1.
+        preset_name:
+          type: string
+          description: The `filament_settings_id` of the file.
+        filament_type: { type: string }
+        color_hex:
+          type: string
+          description: The project colour, `#RRGGBB`.
+        milligrams: { type: integer }
+        match: { $ref: '#/components/schemas/MaterialMatch' }
+        material:
+          $ref: '#/components/schemas/Material'
+          description: Only for `exact`. The dialog shows it as text.
+        choices:
+          type: array
+          description: Only for `none`. The materials of the select (same `filament_type`). An empty list means that the plate cannot be sent.
+          items: { $ref: '#/components/schemas/Material' }
+
+    MaterialMatch:
+      type: string
+      description: "`exact`: the preset name is a hosted material preset, and the project colour is the colour of that material (3.8). `none`: a staff member selects the material."
+      enum: [exact, none]
+
+    PlateSelection:
+      type: object
+      required: [plate_index, copies, materials]
+      properties:
+        plate_index: { type: integer, minimum: 1 }
+        copies: { type: integer, minimum: 1 }
+        materials:
+          type: array
+          description: One entry for each filament of the plate with `match = none`, and no other entry.
+          items: { $ref: '#/components/schemas/MaterialSelection' }
+
+    MaterialSelection:
+      type: object
+      required: [filament_index, material_id]
+      properties:
+        filament_index: { type: integer, minimum: 0 }
+        material_id: { type: string }
+
+    PricePreviewRequest:
+      type: object
+      required: [upload_id, plates]
+      properties:
+        request_id:
+          type: string
+          format: uuid
+          description: Absent for a personal print.
+        upload_id: { type: string, format: uuid }
+        plates:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/PlateSelection' }
+
+    PricePreview:
+      type: object
+      required: [priced]
+      properties:
+        quote_version:
+          type: integer
+          description: Only for a request. The submission sends it back.
+        priced:
+          type: boolean
+          description: "`false`: the request is paid, and the new plates have no price (2.7). `bill` is then the paid bill."
+        send_cents:
+          type: integer
+          description: Only for a request. The amount that this send adds to the total.
+        bill:
+          $ref: '#/components/schemas/Bill'
+          description: Only for a request.
+        personal:
+          $ref: '#/components/schemas/PersonalCost'
+          description: Only for a personal print.
+
+    Bill:
+      type: object
+      description: "`total_cents = subtotal_cents - the discounts + additional_fee_cents`."
+      required: [lines, discounts, additional_fee_cents, subtotal_cents, total_cents]
+      properties:
+        lines:
+          type: array
+          items: { $ref: '#/components/schemas/BillLine' }
+        discounts:
+          type: array
+          items: { $ref: '#/components/schemas/BillDiscount' }
+        additional_fee_cents: { type: integer }
+        subtotal_cents: { type: integer }
+        total_cents: { type: integer }
+
+    BillLine:
+      type: object
+      required: [name, quantity, unit_cents]
+      properties:
+        name: { type: string }
+        description: { type: string }
+        quantity: { type: integer }
+        unit_cents: { type: integer }
+
+    BillDiscount:
+      type: object
+      required: [name, cents]
+      properties:
+        name: { type: string }
+        cents: { type: integer }
+
+    PersonalCost:
+      type: object
+      required: [cost_cents, over_budget, budget]
+      properties:
+        cost_cents:
+          type: integer
+          description: The filament of the selected plates and copies, at purchase cost.
+        over_budget:
+          type: boolean
+          description: "`true`: the cost is more than the remainder. The dialog shows a warning, and the send stays possible."
+        budget: { $ref: '#/components/schemas/Budget' }
+
+    PrintOptions:
+      type: object
+      required: [bed_leveling, flow_calibration, vibration_calibration, timelapse]
+      properties:
+        bed_leveling: { type: boolean, default: true }
+        flow_calibration: { type: boolean, default: false }
+        vibration_calibration: { type: boolean, default: false }
+        timelapse: { type: boolean, default: false }
+
+    Submission:
+      type: object
+      required: [submission_id, upload_id, plates, options]
+      properties:
+        submission_id:
+          type: string
+          format: uuid
+          description: The plugin makes it when the dialog opens.
+        request_id:
+          type: string
+          format: uuid
+          description: Absent for a personal print.
+        upload_id: { type: string, format: uuid }
+        quote_version:
+          type: integer
+          description: Necessary for a request. The `quote_version` of the price preview that the dialog showed.
+        plates:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/PlateSelection' }
+        target_printer_id:
+          type: string
+          description: Absent means each printer of the model.
+        hold_for_payment:
+          type: boolean
+          description: Only for a request with no payment. Sets the setting of the request (2.6).
+        send_quote:
+          type: boolean
+          description: Only for a request. `true` makes the quote and sends the email.
+        options: { $ref: '#/components/schemas/PrintOptions' }
+
+    SubmissionResult:
+      type: object
+      required: [plates]
+      properties:
+        quote_version:
+          type: integer
+          description: Only for a request. The version after this send.
+        plates:
+          type: array
+          items: { $ref: '#/components/schemas/Plate' }

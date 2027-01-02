@@ -1,16 +1,9 @@
 import json
-import re
 
-from bambuddy import web
+from orion.web import render_page
 
 
-def test_render_page_embeds_boot_safely(tmp_path, monkeypatch):
-    template = '<script id="bambuddy-boot" type="application/json">__BAMBUDDY_BOOT__</script>'
-    monkeypatch.setattr(web, "files", lambda _: tmp_path)
-    (tmp_path / "web").mkdir()
-    (tmp_path / "web" / "index.html").write_text(template)
-
-    html = web.render_page({"fileName": "</script><b>"})
-    embedded = re.search(r'json">(.*)</script>$', html).group(1)
-    assert "</script><b>" not in embedded
-    assert json.loads(embedded) == {"fileName": "</script><b>"}
+def test_the_boot_data_cannot_close_the_script():
+    page = render_page({"view": "</script><b>"})
+    boot = page.split('<script id="orion-boot" type="application/json">')[1].split("</script>")[0]
+    assert json.loads(boot) == {"view": "</script><b>"}
