@@ -20,7 +20,6 @@ def read_selection() -> Selection:
     selection: Selection = {
         "presets": [
             selected_preset("machine", printer),
-            selected_preset("process", bundle.current_process_preset()),
             *(selected_preset("filament", preset) for preset in filaments.values()),
         ]
     }

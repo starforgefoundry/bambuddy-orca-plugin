@@ -144,15 +144,11 @@ paths:
                     name: Farm P1S 0.4
                     printer_model: P1S
                     content: { type: machine, name: Farm P1S 0.4, from: User, instantiation: 'true', inherits: Bambu Lab P1S 0.4 nozzle, printer_settings_id: Farm P1S 0.4, version: 2.5.0.0 }
-                  - kind: process
-                    name: Farm P1S 0.20mm
-                    printer_model: P1S
-                    content: { type: process, name: Farm P1S 0.20mm, from: User, instantiation: 'true', inherits: 0.20mm Standard @BBL X1C, print_settings_id: Farm P1S 0.20mm, brim_type: no_brim, time_cost: '0', version: 2.5.0.0 }
                   - kind: filament
-                    name: Bambu Lab PLA Basic Cobalt P1S
+                    name: Bambu PLA Basic Cobalt P1S
                     printer_model: P1S
                     material_id: 6a1d5c0e-2f6f-4f38-9b55-0a2c1f7e4d21
-                    content: { type: filament, name: Bambu Lab PLA Basic Cobalt P1S, from: User, instantiation: 'true', inherits: Bambu PLA Basic @BBL X1C, filament_settings_id: [Bambu Lab PLA Basic Cobalt P1S], default_filament_colour: ['#255AAC'], filament_cost: ['40'], version: 2.5.0.0 }
+                    content: { type: filament, name: Bambu PLA Basic Cobalt P1S, from: User, instantiation: 'true', inherits: Bambu PLA Basic @BBL X1C, filament_settings_id: [Bambu PLA Basic Cobalt P1S], default_filament_colour: ['#255AAC'], filament_cost: ['40'], version: 2.5.0.0 }
         '304':
           description: The bundle did not change.
         '401': { $ref: '#/components/responses/Error' }
@@ -166,7 +162,6 @@ paths:
       description: |
         A publish replaces the hosted preset of this kind and printer model.
         For `filament`, Orion makes one preset for each colour of the product.
-        `409 brim_on`: a process preset has a `brim_type` that is not `no_brim`. The plugin asks the staff member, then sends the call again with `confirm_brim = true`.
       requestBody:
         required: true
         content:
@@ -184,7 +179,7 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/PublishResult' }
-              example: { names: [Bambu Lab PLA Basic Cobalt P1S, Bambu Lab PLA Basic White P1S] }
+              example: { names: [Bambu PLA Basic Cobalt P1S, Bambu PLA Basic White P1S] }
         '400': { $ref: '#/components/responses/Error' }
         '401': { $ref: '#/components/responses/Error' }
         '403': { $ref: '#/components/responses/Error' }
@@ -286,10 +281,9 @@ paths:
                     name: Arm left
                     seconds: 5400
                     milligrams: 42300
-                    brim: false
                     filaments:
                       - filament_index: 0
-                        preset_name: _local/orionfarm/Bambu Lab PLA Basic Cobalt P1S
+                        preset_name: _local/orionfarm/Bambu PLA Basic Cobalt P1S
                         filament_type: PLA
                         color_hex: '#255AAC'
                         milligrams: 30100
@@ -541,7 +535,6 @@ components:
         | `request_not_found`, `upload_not_found`, `product_not_found` | 404 | |
         | `request_closed` | 409 | The request is Picked Up or Canceled. |
         | `quote_version_changed` | 409 | `quote_version` is not the current version of the request. |
-        | `brim_on` | 409 | The process preset has a brim, and `confirm_brim` is not `true`. |
         | `farm_off` | 409 | The farm is off in the Orion settings, so Orion accepts no new file and no new plate. The plugin shows its own short text. |
         | `file_too_large` | 413 | |
         | `invalid_file` | 422 | Not a sliced 3MF, no sliced plate, or a printer model that the farm does not have |
@@ -562,7 +555,6 @@ components:
         - product_not_found
         - request_closed
         - quote_version_changed
-        - brim_on
         - farm_off
         - file_too_large
         - invalid_file
@@ -687,7 +679,7 @@ components:
     PresetKind:
       type: string
       description: Equal to the folder name and the `type` field of an OrcaSlicer preset.
-      enum: [machine, filament, process]
+      enum: [machine, filament]
 
     PublishPreset:
       type: object
@@ -705,7 +697,6 @@ components:
           type: object
           description: The settings that differ from the parent, with the keys and values of OrcaSlicer.
           additionalProperties: true
-        confirm_brim: { type: boolean }
 
     PublishResult:
       type: object
@@ -863,10 +854,13 @@ components:
         plates:
           type: array
           items: { $ref: '#/components/schemas/PlateManifest' }
+        request:
+          $ref: '#/components/schemas/Request'
+          description: The open request that Autoplate made the project for. The dialog selects it.
 
     PlateManifest:
       type: object
-      required: [plate_index, name, seconds, milligrams, brim, filaments]
+      required: [plate_index, name, seconds, milligrams, filaments]
       properties:
         plate_index:
           type: integer
@@ -881,9 +875,6 @@ components:
         milligrams:
           type: integer
           description: The sum of the filaments.
-        brim:
-          type: boolean
-          description: "`true`: the dialog shows the brim warning."
         filaments:
           type: array
           items: { $ref: '#/components/schemas/FilamentManifest' }

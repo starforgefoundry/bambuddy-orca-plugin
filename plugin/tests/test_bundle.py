@@ -17,9 +17,8 @@ def test_writes_the_presets_and_reloads(bundles, sessions, directory, reloaded):
     bundles.sync(sessions.client())
     assert sorted(path.relative_to(directory).as_posix() for path in directory.rglob("*") if path.is_file()) == [
         "bundle_metadata.json",
-        "filament/Bambu Lab PLA Basic Cobalt P1S.json",
+        "filament/Bambu PLA Basic Cobalt P1S.json",
         MACHINE,
-        "process/Farm P1S 0.20mm.json",
     ]
     assert json.loads((directory / "bundle_metadata.json").read_text())["id"] == "orionfarm"
     machine = json.loads((directory / MACHINE).read_text())

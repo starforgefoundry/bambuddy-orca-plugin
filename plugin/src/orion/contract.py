@@ -25,7 +25,6 @@ type ErrorCode = Literal[
     "product_not_found",
     "request_closed",
     "quote_version_changed",
-    "brim_on",
     "farm_off",
     "file_too_large",
     "invalid_file",
@@ -72,7 +71,7 @@ class Product(TypedDict):
     filament_type: NotRequired[str]
 
 
-type PresetKind = Literal["machine", "filament", "process"]
+type PresetKind = Literal["machine", "filament"]
 
 
 class PublishPreset(TypedDict):
@@ -81,7 +80,6 @@ class PublishPreset(TypedDict):
     product_id: NotRequired[str]
     inherits: str
     settings: dict[str, Any]
-    confirm_brim: NotRequired[bool]
 
 
 class PublishResult(TypedDict):
@@ -289,7 +287,6 @@ class PlateManifest(TypedDict):
     name: str
     seconds: int
     milligrams: int
-    brim: bool
     filaments: list[FilamentManifest]
 
 
@@ -316,3 +313,4 @@ class Upload(TypedDict):
     printer_model: str
     nozzle: str
     plates: list[PlateManifest]
+    request: NotRequired[Request]
