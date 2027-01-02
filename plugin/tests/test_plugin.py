@@ -9,8 +9,7 @@ from orca_stub import Bundle, Preset, install
 P1S = {"printer_model": "Bambu Lab P1S", "nozzle_diameter": "0.4", "nozzle_type": "stainless_steel"}
 H2S = {"printer_model": "Bambu Lab H2S", "nozzle_diameter": "0.4", "nozzle_type": "hardened_steel"}
 
-
-DRAFT = {"inherits": "0.20mm Standard @BBL X1C"}
+DRAFT = {"inherits": "Generic PLA @BBL P1P"}
 
 
 @pytest.fixture
@@ -22,8 +21,12 @@ def orca(monkeypatch, tmp_path):
     (tmp_path / "Draft.json").write_text(json.dumps(DRAFT))
     bundle = Bundle(
         Preset("Farm P1S 0.4", P1S, from_bundle=True),
-        Preset("Draft", file=str(tmp_path / "Draft.json")),
-        [Preset("Generic PLA", is_system=True), Preset("Soft", is_dirty=True), Preset("Soft", is_dirty=True)],
+        [
+            Preset("Generic PLA", is_system=True),
+            Preset("Draft", file=str(tmp_path / "Draft.json")),
+            Preset("Soft", is_dirty=True),
+            Preset("Soft", is_dirty=True),
+        ],
     )
     orca = install(bundle)
     importlib.import_module("orion")
@@ -113,8 +116,8 @@ def test_the_account_window_reads_the_selected_presets(orca):
         "printer_model": "P1S",
         "presets": [
             {"kind": "machine", "name": "Farm P1S 0.4"},
-            {"kind": "process", "name": "Draft", "content": DRAFT},
             {"kind": "filament", "name": "Generic PLA"},
+            {"kind": "filament", "name": "Draft", "content": DRAFT},
             {"kind": "filament", "name": "Soft"},
         ],
     }

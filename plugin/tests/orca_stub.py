@@ -39,14 +39,11 @@ class Preset:
 
 
 class Bundle:
-    def __init__(self, printer, process, filaments):
-        self.printer, self.process, self.filaments_in_use = printer, process, filaments
+    def __init__(self, printer, filaments):
+        self.printer, self.filaments_in_use = printer, filaments
 
     def current_printer_preset(self):
         return self.printer
-
-    def current_process_preset(self):
-        return self.process
 
     def current_filament_presets(self):
         return self.filaments_in_use
