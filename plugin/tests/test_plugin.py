@@ -10,12 +10,16 @@ P1S = {"printer_model": "Bambu Lab P1S", "nozzle_diameter": "0.4", "nozzle_type"
 H2S = {"printer_model": "Bambu Lab H2S", "nozzle_diameter": "0.4", "nozzle_type": "hardened_steel"}
 
 
+DRAFT = {"inherits": "0.20mm Standard @BBL X1C"}
+
+
 @pytest.fixture
 def orca(monkeypatch, tmp_path):
     """The plugin, loaded with a stand-in for OrcaSlicer."""
     installed = [name for name in sys.modules if name.split(".")[0] == "orion"]
     saved = {name: sys.modules.pop(name) for name in installed}
     monkeypatch.setenv("ORION_URL", "https://orion.example.org/")
+    (tmp_path / "Draft.json").write_text(json.dumps(DRAFT))
     bundle = Bundle(
         Preset("Farm P1S 0.4", P1S, from_bundle=True),
         Preset("Draft", file=str(tmp_path / "Draft.json")),
@@ -79,7 +83,7 @@ def test_a_send_reports_only_the_upload_stage_and_shows_a_toast(orca, agent, mon
     from orion import agent as agent_module
 
     class SentFlow:
-        result = {"plates": [{"name": "Arm left", "copies": 3}]}
+        notice = agent_module.Notice("Sent to Orion: Arm left × 3", "Open Orion", "https://orion.example.org/queue")
 
         def __init__(self, sessions, bundles, open_window, job):
             assert job.project_name == "Rover arm"
@@ -97,20 +101,20 @@ def test_a_send_reports_only_the_upload_stage_and_shows_a_toast(orca, agent, mon
     [(text, link, on_click)] = orca.host.ui.notifications
     assert (text, link) == ("Sent to Orion: Arm left × 3", "Open Orion")
     assert on_click() is True
-    assert opened == ["https://orion.example.org/staff/print_requests/queue"]
+    assert opened == ["https://orion.example.org/queue"]
 
 
-def test_the_account_window_reads_the_selected_presets(orca, tmp_path):
+def test_the_account_window_reads_the_selected_presets(orca):
     from orion.plugin import AccountCapability, read_selection
 
     assert AccountCapability().execute()[0] == "success"
-    assert '"view": "account"' in orca.host.ui.windows[0]["html"]
+    assert "https://orion.example.org/orca/account#" in orca.host.ui.windows[0]["html"]
     assert read_selection() == {
         "printer_model": "P1S",
         "presets": [
-            {"kind": "machine", "name": "Farm P1S 0.4", "saved": False, "file": ""},
-            {"kind": "process", "name": "Draft", "saved": True, "file": str(tmp_path / "Draft.json")},
-            {"kind": "filament", "name": "Generic PLA", "saved": False, "file": ""},
-            {"kind": "filament", "name": "Soft", "saved": False, "file": ""},
+            {"kind": "machine", "name": "Farm P1S 0.4"},
+            {"kind": "process", "name": "Draft", "content": DRAFT},
+            {"kind": "filament", "name": "Generic PLA"},
+            {"kind": "filament", "name": "Soft"},
         ],
     }

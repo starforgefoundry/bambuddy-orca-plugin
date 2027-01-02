@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Orion</title>
+    <style>
+      main {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        height: 100vh;
+        padding: 32px;
+        box-sizing: border-box;
+        text-align: center;
+        animation: wait 1s step-end;
+      }
+      @keyframes wait {
+        from {
+          visibility: hidden;
+        }
+      }
+      p {
+        margin: 0;
+      }
+      #close {
+        color: var(--orca-fg);
+        background: transparent;
+        border-color: var(--orca-border);
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <p id="status" role="status"></p>
+      <div>
+        <button id="close">Close</button>
+        <button id="retry">Try again</button>
+      </div>
+    </main>
+    <script type="module">
+      const page = __ORION_PAGE__
+      const key = new URL(page).hash.slice(1)
+      const status = document.getElementById('status')
+      const retry = document.getElementById('retry')
+
+      function connect() {
+        status.textContent = 'Connect to Orion…'
+        retry.disabled = true
+        window.orca.postMessage({ id: 'available', key, call: 'available', args: {} })
+      }
+
+      window.orca.onMessage(({ error }) => {
+        if (!error) return location.replace(page)
+        status.textContent = error.type === 'blocked' ? error.title : 'Orion is not available'
+        retry.disabled = false
+      })
+      retry.onclick = connect
+      document.getElementById('close').onclick = () => window.orca.close()
+      connect()
+    </script>
+  </body>
+</html>

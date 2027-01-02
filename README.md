@@ -10,9 +10,9 @@ mise run build      # dist/orion-<version>-py3-none-any.whl
 mise run contract   # after a change of contract/plugin-api.yaml
 ```
 
-`contract/plugin-api.yaml` is a copy of the contract of Orion. The types for Python and TypeScript come from it.
+`contract/plugin-api.yaml` is a copy of the contract of Orion. The types come from it.
 
-To see each state of the windows, run `mise x -- pnpm dev` in `ui/` and open `/?state=<name>&theme=dark`. `ui/src/dev/orca.ts` has the names.
+The pages of the windows are in Orion, at `/orca/send` and `/orca/account`. `src/routes/orca/README.md` in Orion has the calls that connect them to this plugin. Change `BRIDGE_VERSION` in `flow.py` when you add a call.
 
 ## Install
 
@@ -26,12 +26,13 @@ To see each state of the windows, run `mise x -- pnpm dev` in `ui/` and open `/?
 1. In OrcaSlicer, change a preset and save it with a new name. Keep it selected.
 2. Open **Orion account** and select Publish. A filament needs a product.
 
-## Test in OrcaSlicer without Orion
+## Test in OrcaSlicer with a local Orion
 
 WARNING: OrcaSlicer keeps its cloud sign-in in the key store of the computer, not in the data folder. Without the first command below, the test uses your real Orca account.
 
+Start the development server of Orion, then:
+
 ```sh
 mkdir -p /tmp/orca-test && echo '{"app":{"use_encrypted_token_file":"true"}}' > /tmp/orca-test/OrcaSlicer.conf
-cd plugin && uv run --group dev python tests/fake_orion.py 8787
-ORION_URL=http://127.0.0.1:8787 /Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer --datadir /tmp/orca-test
+ORION_URL=http://localhost:5173 /Applications/OrcaSlicer.app/Contents/MacOS/OrcaSlicer --datadir /tmp/orca-test
 ```

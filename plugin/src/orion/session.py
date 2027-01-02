@@ -21,10 +21,10 @@ class Identity(NamedTuple):
 class SessionStore:
     def __init__(self, path: Path, url: str):
         self._path = path
-        self._url = url
+        self.url = url
 
     def client(self) -> OrionClient:
-        return OrionClient(self._url, self._token())
+        return OrionClient(self.url, self.token())
 
     def identity(self) -> Identity | None:
         """None when signed out."""
@@ -32,10 +32,10 @@ class SessionStore:
             identity = Identity(**json.loads(self._path.read_text(encoding="utf-8")))
         except (OSError, ValueError, TypeError):
             return None
-        return identity if self._token() else None
+        return identity if self.token() else None
 
     def save(self, token: DeviceToken) -> None:
-        keyring.set_password(KEY_STORE_SERVICE, self._url, token["access_token"])
+        keyring.set_password(KEY_STORE_SERVICE, self.url, token["access_token"])
         self._path.parent.mkdir(parents=True, exist_ok=True)
         identity = Identity(token["email"], token["name"])
         self._path.write_text(json.dumps(identity._asdict()), encoding="utf-8")
@@ -43,9 +43,9 @@ class SessionStore:
     def clear(self) -> None:
         self._path.unlink(missing_ok=True)
         try:
-            keyring.delete_password(KEY_STORE_SERVICE, self._url)
+            keyring.delete_password(KEY_STORE_SERVICE, self.url)
         except PasswordDeleteError:
             pass
 
-    def _token(self) -> str | None:
-        return keyring.get_password(KEY_STORE_SERVICE, self._url)
+    def token(self) -> str | None:
+        return keyring.get_password(KEY_STORE_SERVICE, self.url)

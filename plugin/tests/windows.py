@@ -1,17 +1,20 @@
 """A window like that of OrcaSlicer, with a page that calls the plugin and waits for the reply."""
 
 import itertools
+import re
 import threading
+from urllib.parse import urldefrag
 
 REPLY_SECONDS = 5
 TEARDOWN_SECONDS = 0.05
+PAGE = re.compile(r'const page = "(.*)"')
 
 
 class FakeWindow:
-    def __init__(self, boot, on_message, on_close):
-        self.boot = boot
+    def __init__(self, html, on_message, on_close):
+        self.url, self.key = urldefrag(PAGE.search(html)[1])
         self.posts = []
-        self._on_message = on_message
+        self.on_message = on_message
         self._on_close = on_close
         self._ids = itertools.count()
         self._posted = threading.Condition()
@@ -34,7 +37,7 @@ class FakeWindow:
 
     def call(self, name, /, **args):
         call_id = next(self._ids)
-        self._on_message({"id": call_id, "call": name, "args": args})
+        self.on_message({"id": call_id, "key": self.key, "call": name, "args": args})
 
         def reply():
             return next((post for post in self.events("reply") if post["id"] == call_id), None)

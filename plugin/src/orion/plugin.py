@@ -7,9 +7,8 @@ import orca
 from .account_flow import AccountFlow
 from .agent import OrionAgent
 from .models import MODELS
-from .publish import Selection, selected_preset
 from .runtime import BUNDLES, ORION_URL, SESSIONS, SLICED_FILES_DIR
-from .web import render_page
+from .selection import Selection, selected_preset
 
 ACCOUNT_WINDOW_SIZE = (560, 760)
 
@@ -31,10 +30,10 @@ def read_selection() -> Selection:
     return selection
 
 
-def open_account_window(boot: dict[str, Any], on_message: Callable[[Any], None], on_close: Callable[[], None]) -> Any:
+def open_account_window(html: str, on_message: Callable[[Any], None], on_close: Callable[[], None]) -> Any:
     width, height = ACCOUNT_WINDOW_SIZE
     return orca.host.ui.create_window(
-        html=render_page(boot), title="Orion", width=width, height=height, on_message=on_message, on_close=on_close
+        html=html, title="Orion", width=width, height=height, on_message=on_message, on_close=on_close
     )
 
 

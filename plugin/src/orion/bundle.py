@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any, NotRequired, TypedDict
 
 from .client import NetworkPermissionError, OrionClient, OrionError, OrionUnavailable
-from .contract import Bundle, Preset, Product
+from .contract import Bundle, Preset
 from .paths import user_dirs
 
 BUNDLE_ID = "orionfarm"
@@ -29,7 +29,6 @@ class UnknownBundle(Exception):
 
 class BundleState(TypedDict):
     etag: NotRequired[str]
-    products: list[Product]
 
 
 class BundleStore:
@@ -38,10 +37,6 @@ class BundleStore:
         self._state_path = state_path
         self._print_host = print_host
         self._reload = reload
-
-    @property
-    def products(self) -> list[Product]:
-        return self._state()["products"]
 
     def sync(self, client: OrionClient) -> None:
         directories = [path / LOCAL_BUNDLES_DIR_NAME / BUNDLE_ID for path in user_dirs(self._data_dir)]
@@ -53,11 +48,10 @@ class BundleStore:
             raise UnknownBundle()
         for directory in directories:
             self._write(directory, fetched.bundle)
-        products = fetched.bundle["products"]
         # The ETag is stored only after the reload, so that a refused reload is done again at the next sync.
-        self._save_state({"products": products})
+        self._save_state({})
         self._reload(BUNDLE_ID)
-        self._save_state({"etag": fetched.etag, "products": products})
+        self._save_state({"etag": fetched.etag})
 
     def sync_when_ready(self, client: OrionClient) -> None:
         """At the start of OrcaSlicer, a reload is refused until the main window is there."""
@@ -96,7 +90,7 @@ class BundleStore:
         try:
             return json.loads(self._state_path.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"products": []}
+            return {}
 
     def _save_state(self, state: BundleState) -> None:
         self._state_path.parent.mkdir(parents=True, exist_ok=True)

@@ -1,39 +1,15 @@
 [tools]
-node = "lts"
-pnpm = "latest"
 python = "3.12"
 uv = "latest"
 
-[tasks."ui:install"]
-dir = "ui"
-run = "pnpm install --frozen-lockfile"
-
-[tasks."ui:build"]
-dir = "ui"
-depends = ["ui:install"]
-run = "pnpm build"
-
-[tasks."ui:test"]
-dir = "ui"
-depends = ["ui:install"]
-run = ["pnpm check", "pnpm test"]
-
-[tasks."plugin:test"]
-dir = "plugin"
-depends = ["ui:build"]
-run = "uv run --group dev pytest"
-
 [tasks.test]
-depends = ["ui:test", "plugin:test"]
+dir = "plugin"
+run = "uv run --group dev pytest"
 
 [tasks.contract]
 description = "Generate the types from contract/plugin-api.yaml"
-run = [
-  "uvx --from datamodel-code-generator@0.117.0 datamodel-codegen --input contract/plugin-api.yaml --input-file-type openapi --openapi-scopes schemas --output-model-type typing.TypedDict --target-python-version 3.12 --use-double-quotes --use-union-operator --enum-field-as-literal all --disable-timestamp --use-standard-collections --formatters black isort --output plugin/src/orion/contract.py",
-  "pnpm dlx openapi-typescript@7.13.0 contract/plugin-api.yaml -o ui/src/lib/contract.d.ts",
-]
+run = "uvx --from datamodel-code-generator@0.117.0 datamodel-codegen --input contract/plugin-api.yaml --input-file-type openapi --openapi-scopes schemas --output-model-type typing.TypedDict --target-python-version 3.12 --use-double-quotes --use-union-operator --enum-field-as-literal all --disable-timestamp --use-standard-collections --formatters black isort --output plugin/src/orion/contract.py"
 
 [tasks.build]
 description = "Build the installable plugin wheel into dist/"
-depends = ["ui:build"]
 run = "uv build --wheel --project plugin --out-dir dist"
